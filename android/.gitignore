@@ -1,0 +1,13 @@
+# 构建产物
+.gradle/
+.kotlin/
+build/
+local.properties
+.idea/
+*.iml
+
+# 签名用的密钥，绝不能公开
+keystore.properties
+*.p12
+*.jks
+*.keystore
