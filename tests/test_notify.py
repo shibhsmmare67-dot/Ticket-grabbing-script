@@ -4,15 +4,15 @@ import unittest
 import urllib.error
 from unittest import mock
 
-from ticket_helper.notify import PushFailed, push
+from ticket_helper.notify import PushFailed, push, targets
 
 URL = "https://kyfw.12306.cn/x"
 
 
 class 推送(unittest.TestCase):
-    def send(self, channel, target, reply=b'{"code": 0}'):
+    def send(self, channel, target, reply=b'{"code": 0}', **options):
         with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(reply)) as urlopen:
-            push(channel, target, "有票", "G101\nG103", URL)
+            push(channel, target, "有票", "G101\nG103", URL, **options)
         request, = urlopen.call_args.args
         return request.full_url, json.loads(request.data)
 
@@ -21,6 +21,15 @@ class 推送(unittest.TestCase):
             address, payload = self.send("bark", target, b'{"code": 200}')
             self.assertEqual(address, "https://api.day.app/push")
             self.assertEqual((payload["device_key"], payload["title"], payload["url"]), ("KEY", "有票", URL))
+
+    def test_紧急的提醒让手机连续响铃(self):
+        self.assertNotIn("call", self.send("bark", "KEY")[1])
+        self.assertEqual(self.send("bark", "KEY", urgent=True)[1]["call"], "1")
+        self.assertNotIn("call", self.send("serverchan", "SCT1", urgent=True)[1])
+
+    def test_可以填多部手机(self):
+        self.assertEqual(targets(" KEY1，https://api.day.app/KEY2\nKEY3; "), ["KEY1", "https://api.day.app/KEY2", "KEY3"])
+        self.assertEqual(targets(" "), [])
 
     def test_Server酱三代地址(self):
         for key, address in {

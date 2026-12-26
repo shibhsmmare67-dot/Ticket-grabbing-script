@@ -1,26 +1,20 @@
-"""到点提醒：开售前 10 分钟、前 1 分钟和开售那一刻各提醒一次。"""
+"""到点提醒：开售前后分几个阶段触发。提醒的文案在 sales.py。"""
 
 from __future__ import annotations
 
 import threading
 import traceback
 import zlib
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, replace
 
-# 提前多少秒 → 提醒标题
-STAGES = {600: "还有 10 分钟开售", 60: "还有 1 分钟开售", 0: "开售了"}
+DAY = 86400
 
-ADVICE = {
-    "rail": {
-        600: "打开铁路12306 App，登录并预填好乘车人、车次和席别。",
-        60: "停在提交页，听倒计时，到点马上提交。",
-        0: "现在提交订单；没抢到就立刻提交候补。",
-    },
-    "other": {
-        600: "打开官方购票页面，登录并填好信息。",
-        60: "停在购买页，听倒计时，到点马上下单。",
-        0: "现在下单。",
-    },
+# 种类 → 在哪几个阶段提醒：提前的秒数，负数是开售以后。
+STAGES = {
+    "rail": (600, 60, 0),
+    # 大麦的条款写明一般 15 分钟内要付款，超时自动取消，所以那时再提醒一次捡漏。
+    "show": (DAY, 600, 60, 0, -900),
+    "place": (DAY, 600, 60, 0),
 }
 
 
@@ -28,8 +22,11 @@ ADVICE = {
 class Reminder:
     title: str
     at: float
-    url: str
-    kind: str  # rail：火车票；other：其他开售
+    kind: str  # rail 火车票 / show 演出赛事 / place 景点展馆
+    links: list[str] = field(default_factory=list)  # 官方页面，第一个是主要的
+    where: str = ""  # 去哪抢，如“大麦、猫眼”
+    plan: str = ""  # 用户写的抢票方案
+    ready: list[str] = field(default_factory=list)  # 准备清单里已经做完的事项
 
     @property
     def id(self) -> str:
@@ -51,17 +48,31 @@ class Reminders:
 
     def add(self, reminder: Reminder) -> None:
         now = self._clock.now()
-        leads = [lead for lead in STAGES if reminder.at - lead > now]
+        leads = [lead for lead in STAGES[reminder.kind] if reminder.at - lead > now]
         if not leads:
             raise ValueError("这个时间已经过去了")
         with self._changed:
             self._pending[reminder.id] = (reminder, leads)
             self._changed.notify()
 
+    def get(self, reminder_id: str) -> Reminder | None:
+        with self._changed:
+            reminder, _ = self._pending.get(reminder_id, (None, []))
+        return reminder
+
     def remove(self, reminder_id: str) -> None:
         with self._changed:
             self._pending.pop(reminder_id, None)
             self._changed.notify()
+
+    def set_ready(self, reminder_id: str, item: str, done: bool) -> None:
+        """在准备清单里勾上或取消一项。"""
+        with self._changed:
+            if reminder_id not in self._pending:
+                raise ValueError("这条提醒已经不在了")
+            reminder, leads = self._pending[reminder_id]
+            ready = [other for other in reminder.ready if other != item] + [item] * done
+            self._pending[reminder_id] = (replace(reminder, ready=ready), leads)
 
     def list(self) -> list[dict]:
         with self._changed:

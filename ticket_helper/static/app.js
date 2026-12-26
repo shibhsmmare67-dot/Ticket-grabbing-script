@@ -259,6 +259,12 @@ function fillForms() {
   $("codes").value = trip.codes;
   $("same-city").checked = trip.same_city;
   $("sale-time").value = trip.sale_time;
+  paintChips("platforms", options.platforms.map((name) => [name, name]), []);
+  $("places").replaceChildren(...options.places.map((place) => {
+    const button = el("button", { type: "button", textContent: place.name });
+    button.addEventListener("click", () => pickPlace(place));
+    return button;
+  }));
   for (const channel of ["bark", "serverchan", "robot"]) $(channel).value = settings[channel];
   $("auto-open").checked = settings.auto_open;
   limitFilters();
@@ -313,12 +319,14 @@ $("station-error").querySelector("button").addEventListener("click", async (even
 /* ---- 显示 ---- */
 
 const painted = {};
-/** 数据没变就不重画，避免打断正在进行的点击和键盘操作。 */
+/** 数据没变就不重画，避免打断正在进行的点击和键盘操作；重画后把焦点放回原来的元素。 */
 function paintIfChanged(key, data, paint) {
   const text = JSON.stringify(data);
   if (painted[key] === text) return;
   painted[key] = text;
+  const focused = document.activeElement.id;
   paint();
+  if (focused && document.activeElement.id !== focused) $(focused)?.focus();
 }
 
 function render() {
@@ -349,12 +357,13 @@ function tick() {
   setText($("clock"), clockFormat.format(now() * 1000));
   const onSale = state.plan.map((row) => (row.opens_at ? row.opens_at <= now() : row.sale_date < today()));
   paintIfChanged("plan", [state.plan, onSale], () => paintPlan(onSale));
-  const others = state.reminders.filter((reminder) => reminder.kind === "other");
-  paintIfChanged("others", others, () => paintOthers(others));
+  const sales = state.reminders.filter((reminder) => reminder.kind !== "rail");
+  const opened = sales.map((sale) => sale.at <= now());
+  paintIfChanged("sales", [sales, opened], () => paintSales(sales, opened));
   paintIfChanged("hints", [saleTimes(), $("sale-time").value], paintSaleHints);
   for (const node of document.querySelectorAll("[data-until]")) {
     const left = node.dataset.until - now();
-    setText(node, countdown(left));
+    setText(node, left > 0 ? countdown(left) : "已开始");
     node.classList.toggle("soon", left < 600);
   }
   setText($("phase"), phaseText());
@@ -385,6 +394,10 @@ function phaseText() {
 const link = (url, text, className = "") =>
   el("a", { href: url, target: "_blank", rel: "noopener noreferrer", textContent: text, className });
 
+/** 下载日历文件；加进手机日历后，电脑没开也能提醒。 */
+const calendarLink = (id, title, className = "") =>
+  el("a", { href: `/api/calendar?id=${id}`, download: `${title}.ics`, textContent: "加到日历", className });
+
 function timer(until) {
   const node = el("span", { className: "count" });
   node.dataset.until = until;
@@ -399,7 +412,8 @@ function paintPlan(onSale) {
       el("strong", { textContent: row.label }),
       el("span", { textContent: onSale[index]
         ? ["已起售", row.refund_days.length && `退票较多的日子：${row.refund_days.join("、")}`].filter(Boolean).join("。")
-        : `${start} 起售` }));
+        : `${start} 起售` }),
+      row.reminder_id && !onSale[index] ? calendarLink(row.reminder_id, row.title) : null);
     if (onSale[index]) return el("li", {}, what, el("span"), link(row.url, "去官网看", "button"));
     if (!row.opens_at) {
       return el("li", {}, what, el("span", { className: "count text", textContent: "填上起售时刻就能倒计时" }));
@@ -490,14 +504,20 @@ function action(row, board) {
   return el("span", { className: "none", textContent: row.note === "预订" ? "" : row.note });
 }
 
+/** 一条通知里能打开的页面；演出可能有好几个平台。 */
+const pagesOf = ({ links, url }) => links ?? (url ? [{ site: "官方页面", url }] : []);
+
 function paintLog() {
   $("log-empty").hidden = state.log.length > 0;
-  $("log").replaceChildren(...state.log.map((entry) =>
-    el("li", { className: entry.kind },
+  $("log").replaceChildren(...state.log.map((entry) => {
+    const pages = pagesOf(entry);
+    return el("li", { className: entry.kind },
       el("time", { textContent: clockFormat.format(entry.at * 1000) }),
       el("strong", { textContent: entry.title }),
-      entry.url ? link(entry.url, "打开") : el("span"),
-      entry.body && el("p", { textContent: entry.body }))));
+      pages.length === 1 ? link(pages[0].url, "打开") : el("span"),
+      entry.body && el("p", { textContent: entry.body }),
+      pages.length > 1 ? el("div", { className: "buttons" }, ...pages.map(({ site, url }) => link(url, `打开${site}`))) : null);
+  }));
 }
 
 function paintPushNote() {
@@ -505,17 +525,202 @@ function paintPushNote() {
   $("push-note").textContent = bark || serverchan || robot ? "已设置" : "没设置，离开电脑就收不到";
 }
 
-function paintOthers(others) {
-  $("others").replaceChildren(...others.map((reminder) => {
-    const remove = el("button", { type: "button", className: "quiet", textContent: "删除" });
-    remove.addEventListener("click", () => attempt("other-error", () => post("/api/forget", { id: reminder.id })));
-    return el("li", {}, timer(reminder.at),
-      el("div", {}, el("strong", { textContent: reminder.title }),
-        el("p", { className: "hint", textContent: `${stampFormat.format(reminder.at * 1000)} 开售` })), remove);
+/* ---- 演出与景点 ---- */
+
+function switchMode(mode) {
+  for (const node of document.querySelectorAll("[data-mode]")) node.hidden = node.dataset.mode !== mode;
+  for (const tab of document.querySelectorAll("[data-tab]")) tab.setAttribute("aria-pressed", tab.dataset.tab === mode);
+  history.replaceState(null, "", mode === "rail" ? location.pathname : `#${mode}`); // 刷新后还停在这一页
+}
+for (const tab of document.querySelectorAll("[data-tab]")) tab.addEventListener("click", () => switchMode(tab.dataset.tab));
+if (location.hash === "#sale") switchMode("sale");
+
+let saleLinks = []; // 认出来的购票链接：{ url, platform, site }
+let editing = ""; // 正在修改的提醒 id
+
+const saleKind = () => $("sale").elements.kind.value;
+
+function showKind() {
+  for (const node of $("sale").querySelectorAll("[data-kind]")) node.hidden = node.dataset.kind !== saleKind();
+}
+$("sale-kind").addEventListener("change", () => {
+  if (editing) clearSale();
+  showKind();
+});
+
+function checkPlatforms(names) {
+  for (const box of $("platforms").querySelectorAll("input")) box.checked ||= names.includes(box.value);
+}
+
+let sharing = 0;
+$("share").addEventListener("input", () => {
+  clearTimeout(sharing);
+  sharing = setTimeout(readShare, 300);
+});
+
+async function readShare() {
+  const text = $("share").value.trim().slice(0, 2000);
+  const note = $("share-note");
+  note.textContent = "";
+  if (!text) return;
+  const response = await fetch(`/api/share?text=${encodeURIComponent(text)}`).catch(() => null);
+  if (!response?.ok) return void (note.textContent = GONE);
+  const { title, platforms, links } = await response.json();
+  if ($("share").value.trim().slice(0, 2000) !== text) return; // 又改了内容，等下一次
+  checkPlatforms(platforms);
+  if (!links.length) return void (note.textContent = "这段内容里没有链接。可以直接在下面填名称和开售时间。");
+  $("show-title").value ||= title; // 接着粘贴别的平台时，不改已经填好的名称
+  addLinks(links);
+  $("share").value = "";
+  note.textContent = $("show-title").value ? "链接收下了。还有别的平台在卖，可以接着粘贴。" : "链接收下了，名称请在下面填一下。";
+}
+
+function addLinks(links) {
+  const fresh = links.filter(({ url }) => !saleLinks.some((known) => known.url === url));
+  saleLinks = [...saleLinks, ...fresh];
+  checkPlatforms(links.map(({ platform }) => platform));
+  paintLinks();
+}
+
+function paintLinks() {
+  $("links").replaceChildren(...saleLinks.map((item) => {
+    const remove = el("button", { type: "button", className: "quiet", textContent: "移除", "aria-label": `移除${item.site}的链接` });
+    remove.addEventListener("click", () => {
+      saleLinks = saleLinks.filter((other) => other !== item);
+      paintLinks();
+    });
+    return el("li", {}, el("strong", { textContent: item.site }), link(item.url, item.url), remove,
+      item.platform ? null : el("p", { className: "error", textContent: "看不出是哪个平台。先点开确认是官方页面，当心仿冒网站。" }));
   }));
 }
 
-/* ---- 推送设置与其他开售 ---- */
+/** "2027-01-13" → "1月13日" */
+const shortDay = (day) => day.split("-").slice(1).map(Number).join("月") + "日";
+/** 时间戳 → 北京时间的 "2027-01-13T20:00" */
+const beijingInput = (at) => `${dateFormat.format(at * 1000)}T${clockFormat.format(at * 1000).slice(0, 5)}`;
+
+/** 按“提前几天、几点放票”算出开抢时间；没填全就返回空。 */
+function releaseMoment() {
+  const [visit, ahead, release] = ["visit", "ahead", "release"].map((id) => $(id).value);
+  return visit && ahead >= 0 && ahead !== "" && release ? `${shift(visit, -ahead)}T${release}` : "";
+}
+
+function describePlace() {
+  const known = state?.options.places.some(({ name }) => name === $("place").value.trim());
+  const [day, time] = releaseMoment().split("T");
+  $("place-note").textContent = [
+    day && `${shortDay(day)} ${time} ${releaseMoment() > beijingInput(now()) ? "放票。" : "已经放票了，现在就能去约。"}`,
+    known && "放票规则核对于 2026 年 12 月，节假日可能提前集中放票，以官方公告为准。",
+  ].filter(Boolean).join("");
+}
+
+function pickPlace({ name, ahead, time, where }) {
+  $("place").value = name;
+  $("ahead").value = ahead;
+  $("release").value = time;
+  $("place-where").value = where;
+  describePlace();
+}
+$("sale").addEventListener("input", () => {
+  $("sale-note").textContent = ""; // 开始填下一条了，不再显示“提醒设好了”
+  describePlace();
+});
+
+function readSale() {
+  const plan = $("sale-plan").value;
+  if (saleKind() === "show") {
+    return {
+      kind: "show",
+      title: $("show-title").value,
+      when: $("show-when").value,
+      where: [...checkedIn("platforms"), $("other-platform").value.trim()].filter(Boolean).join("、"),
+      links: saleLinks.map(({ url }) => url),
+      plan,
+      replaces: editing,
+    };
+  }
+  const place = $("place").value.trim();
+  if (!place) throw new Error("请填写去哪");
+  if (!releaseMoment()) throw new Error("请把参观日期、提前几天和几点放票填全");
+  return { kind: "place", title: `${place} ${shortDay($("visit").value)}`, when: releaseMoment(), where: $("place-where").value, plan };
+}
+
+function clearSale() {
+  const kind = saleKind();
+  $("sale").reset();
+  $("sale").elements.kind.value = kind; // 继续停在刚才那一类
+  saleLinks = [];
+  editing = "";
+  for (const id of ["share-note", "place-note", "sale-note"]) $(id).textContent = "";
+  $("sale-error").hidden = true;
+  $("sale-submit").textContent = "到点提醒我";
+  $("sale-cancel").hidden = true;
+  paintLinks();
+}
+
+function editSale(sale) {
+  clearSale();
+  editing = sale.id;
+  $("sale").elements.kind.value = "show";
+  showKind();
+  $("show-title").value = sale.title;
+  $("show-when").value = beijingInput(sale.at);
+  $("sale-plan").value = sale.plan;
+  const names = sale.where.split("、");
+  checkPlatforms(names);
+  $("other-platform").value = names.filter((name) => !state.options.platforms.includes(name)).join("、");
+  saleLinks = sale.sites;
+  paintLinks();
+  $("sale-submit").textContent = "保存修改";
+  $("sale-cancel").hidden = false;
+  $("show-title").focus();
+}
+
+$("sale-cancel").addEventListener("click", clearSale);
+$("sale").addEventListener("submit", (event) => {
+  event.preventDefault();
+  allowNotifications();
+  $("sale-note").textContent = "";
+  attempt("sale-error", async () => {
+    await post("/api/remind-event", readSale());
+    clearSale();
+    $("sale-note").textContent = "提醒设好了，倒计时在“开抢计划”里。";
+  });
+});
+
+function paintSales(sales, opened) {
+  $("sales-empty").hidden = sales.length > 0;
+  $("sales").replaceChildren(...sales.map((sale, index) => {
+    const opening = sale.kind === "place" ? "放票" : "开售";
+    const tasks = Object.entries(state.options.checklist[sale.kind]);
+    const done = tasks.filter(([item]) => sale.ready.includes(item)).length;
+    const button = (text, action) => {
+      const node = el("button", { type: "button", className: "quiet", textContent: text });
+      node.addEventListener("click", action);
+      return node;
+    };
+    return el("li", {},
+      el("div", { className: "what" },
+        el("strong", { textContent: sale.title }),
+        el("span", { textContent: [`${stampFormat.format(sale.at * 1000)} ${opening}`, sale.where].filter(Boolean).join("，") })),
+      timer(sale.at),
+      sale.plan && el("p", { className: "plan", textContent: sale.plan }),
+      opened[index] ? null : el("fieldset", {},
+        el("legend", {}, `${opening}前准备`, el("small", { textContent: `${done}/${tasks.length}` })),
+        ...tasks.map(([item, text]) => {
+          const box = el("input", { type: "checkbox", id: `${sale.id}-${item}`, checked: sale.ready.includes(item) });
+          box.addEventListener("change", () => attempt("sale-error", () => post("/api/ready", { id: sale.id, item, done: box.checked })));
+          return el("label", { className: "check" }, box, el("span", { textContent: text }));
+        })),
+      el("div", { className: "buttons" },
+        ...sale.sites.map(({ url, site }) => link(url, `打开${site}`, "button")),
+        opened[index] ? null : calendarLink(sale.id, sale.title, "button quiet"),
+        sale.kind === "show" && !opened[index] ? button("修改", () => editSale(sale)) : null,
+        button(opened[index] ? "抢到了" : "删除", () => attempt("sale-error", () => post("/api/forget", { id: sale.id })))));
+  }));
+}
+
+/* ---- 推送设置 ---- */
 
 const readSettings = () => ({
   bark: $("bark").value,
@@ -534,15 +739,6 @@ $("push").addEventListener("click", async (event) => {
   $("push-result").textContent = await post("/api/test-push", { channel, target: $(channel).value })
     .then(() => "已发出，看看手机有没有收到。", (error) => error.message);
   event.target.disabled = false;
-});
-
-$("other-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  allowNotifications();
-  attempt("other-error", async () => {
-    await post("/api/remind-other", { title: $("other-title").value, when: $("other-when").value, url: $("other-url").value });
-    event.target.reset();
-  });
 });
 
 /* ---- 通知与声音 ---- */
@@ -596,8 +792,7 @@ function announce(notice) {
   if (notice.kind !== "tip") { // 建议不急，记在“动态”里就行
     $("alert-title").textContent = notice.title;
     $("alert-body").textContent = notice.body;
-    $("alert-link").hidden = !notice.url;
-    $("alert-link").href = notice.url || "#";
+    $("alert-links").replaceChildren(...pagesOf(notice).map(({ site, url }) => link(url, `打开${site}`, "button primary")));
     $("alert").hidden = false;
   }
   if (document.hidden) document.title = `【${notice.kind === "hit" ? "有票" : "提醒"}】${notice.title}`;

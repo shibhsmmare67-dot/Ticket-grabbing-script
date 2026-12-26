@@ -14,9 +14,8 @@ import re
 import threading
 import traceback
 from dataclasses import asdict, dataclass
-from datetime import date
 
-from .clock import beijing, day_label, maintenance_ends, sale_opens
+from .clock import beijing, day_label, maintenance_ends, sale_opens, valid_day, valid_time
 from .railway import KINDS, SEATS, Refused, Station, Train, Unavailable
 from .railway import enough, kind_of, official_url
 
@@ -92,17 +91,6 @@ def parse_watch(trip: dict, stations: dict[str, Station], today: str) -> Watch:
         sale_time=sale_time,
         interval=max(whole(trip.get("interval"), MIN_INTERVAL), MIN_INTERVAL),
     )
-
-
-def valid_day(text: object) -> bool:
-    try:
-        return date.fromisoformat(str(text)).isoformat() == text
-    except ValueError:
-        return False
-
-
-def valid_time(text: object) -> bool:
-    return bool(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(text)))
 
 
 def whole(value: object, default: int) -> int:

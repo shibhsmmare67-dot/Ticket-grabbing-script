@@ -11,6 +11,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from .app import App
+from .ics import calendar
+from .sales import read_share
 
 HOST = "127.0.0.1"
 APP_NAME = "ticket-helper"
@@ -28,8 +30,9 @@ ACTIONS = {
     "/api/start": lambda app, body: app.start_monitor(body),
     "/api/stop": lambda app, body: app.stop_monitor(),
     "/api/remind-sale": lambda app, body: app.remind_sale(body.get("date")),
-    "/api/remind-other": lambda app, body: app.remind_other(
-        str(body.get("title", "")), str(body.get("when", "")), str(body.get("url", "")).strip()
+    "/api/remind-event": lambda app, body: app.remind_event(body),
+    "/api/ready": lambda app, body: app.set_ready(
+        str(body.get("id")), str(body.get("item")), bool(body.get("done"))
     ),
     "/api/forget": lambda app, body: app.forget(body.get("id")),
     "/api/settings": lambda app, body: app.save_settings(body),
@@ -62,13 +65,18 @@ class Handler(BaseHTTPRequestHandler):
         if not self._trusted():
             return
         url = urlsplit(self.path)
+        query = parse_qs(url.query)
         if url.path in PAGES:
             name, content_type = PAGES[url.path]
             self._send(200, content_type, (STATIC / name).read_bytes())
         elif url.path == "/api/events":
             self._stream()
         elif url.path == "/api/stations":
-            self._json(200, self.server.app.search(parse_qs(url.query).get("q", [""])[0]))
+            self._json(200, self.server.app.search(query.get("q", [""])[0]))
+        elif url.path == "/api/share":
+            self._json(200, read_share(query.get("text", [""])[0]))
+        elif url.path == "/api/calendar":
+            self._calendar(query.get("id", [""])[0])
         elif url.path == "/api/ping":
             self._json(200, {"app": APP_NAME})
         else:
@@ -103,6 +111,13 @@ class Handler(BaseHTTPRequestHandler):
         if not trusted:
             self._json(403, {"error": "只接受本机页面的请求"})
         return trusted
+
+    def _calendar(self, reminder_id: str) -> None:
+        reminder = self.server.app.reminders.get(reminder_id)
+        if reminder:
+            self._send(200, "text/calendar; charset=utf-8", calendar(reminder).encode())
+        else:
+            self._json(404, {"error": "这条提醒已经不在了"})
 
     def _stream(self) -> None:
         """用 Server-Sent Events 把状态和通知实时推给页面。"""

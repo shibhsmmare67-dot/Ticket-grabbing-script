@@ -10,6 +10,8 @@ import time
 import unittest
 from datetime import timedelta
 from pathlib import Path
+from unittest import mock
+from urllib.parse import quote
 
 from fake12306 import Fake12306, train_line
 from ticket_helper.app import App
@@ -120,13 +122,75 @@ class 本地服务(unittest.TestCase):
         self.assertEqual(self.post("/api/remind-sale", {"date": self.day(3)})[0], 400)
         self.assertEqual(self.request("POST", "/api/nothing")[0], 404)
 
-    def test_其他开售只接受网页链接(self):
+    def test_演出只接受网页链接(self):
         event = {"title": "演出", "when": "2099-01-01T12:00"}
         for url in ("file://host/etc/passwd", "ftp://example.com/x", "javascript:alert(1)", "https://"):
             with self.subTest(url):
-                self.assertEqual(self.post("/api/remind-other", {**event, "url": url})[0], 400)
-        for url in ("https://example.com/show", ""):
-            self.assertEqual(self.post("/api/remind-other", {**event, "url": url})[0], 200)
+                self.assertEqual(self.post("/api/remind-event", {**event, "links": [url]})[0], 400)
+        for links in (["https://example.com/show"], []):
+            self.assertEqual(self.post("/api/remind-event", {**event, "links": links})[0], 200)
+
+    def test_演出从粘贴到提醒(self):
+        text = quote("【某某演唱会 上海站】https://m.damai.cn/shows/item.html?itemId=1")
+        found = json.loads(self.request("GET", f"/api/share?text={text}")[1])
+        link, = found["links"]
+        self.assertEqual((found["title"], link["platform"]), ("某某演唱会 上海站", "大麦"))
+        event = {"title": found["title"], "when": f"{self.day(1)}T12:00", "links": [link["url"], "https://m.maoyan.com/2"]}
+        self.post("/api/remind-event", event)
+        reminder, = self.app.state()["reminders"]
+        self.post("/api/ready", {"id": reminder["id"], "item": "login", "done": True})
+
+        # 修改时间：换掉原来那条，勾过的准备事项还在；重启后也还在。
+        self.post("/api/remind-event", {**event, "when": f"{self.day(1)}T14:00", "replaces": reminder["id"]})
+        changed, = self.new_app().state()["reminders"]
+        self.assertEqual(changed["at"] - reminder["at"], 7200)
+        self.assertEqual(changed["ready"], ["login"])
+
+        status, body, headers = self.request("GET", f"/api/calendar?id={changed['id']}")
+        self.assertEqual((status, headers["Content-Type"]), (200, "text/calendar; charset=utf-8"))
+        self.assertIn("SUMMARY:开售：某某演唱会 上海站", body)
+        self.assertEqual(self.request("GET", "/api/calendar?id=x")[0], 404)
+
+    def test_开售前一分钟打开每个平台_并推送到每部手机(self):
+        links = ["https://m.damai.cn/1", "https://m.maoyan.com/2"]
+        self.post("/api/settings", {"bark": "KEY1 KEY2", "auto_open": True})
+        self.post("/api/remind-event", {"title": "演出", "when": f"{self.day(1)}T12:00", "links": links})
+        saved, = self.app.state()["reminders"]
+        reminder = self.app.reminders.get(saved["id"])
+        with mock.patch("ticket_helper.app.push") as push:
+            self.app._on_reminder(reminder, 60)
+            self.assertEqual({self.opened.get(timeout=5) for _ in links}, set(links))
+            self.app._on_reminder(reminder, 0)
+            time.sleep(0.05)
+            self.assertTrue(self.opened.empty())  # 刚打开过，到点不重复打开
+            deadline = time.time() + 5
+            while push.call_count < 4 and time.time() < deadline:
+                time.sleep(0.01)
+        self.assertEqual({call.args[1] for call in push.call_args_list}, {"KEY1", "KEY2"})
+        _, _, _, body, url, urgent = push.call_args_list[0].args
+        self.assertEqual((url, urgent), (links[0], True))
+        self.assertIn(f"猫眼：{links[1]}", body)  # 推送只能点开一个链接，其余的写在正文里
+        entry = self.app.state()["log"][-1]
+        self.assertEqual([link["site"] for link in entry["links"]], ["大麦", "猫眼"])
+        self.assertNotIn("https://", entry["body"])  # 界面上有按钮，不重复列网址
+
+    def test_到点才醒来的电脑也会打开页面(self):
+        self.post("/api/remind-event", {"title": "演出", "when": f"{self.day(1)}T12:00", "links": ["https://m.damai.cn/1"]})
+        saved, = self.app.state()["reminders"]
+        self.app._on_reminder(self.app.reminders.get(saved["id"]), 0)
+        self.assertEqual(self.opened.get(timeout=5), "https://m.damai.cn/1")
+
+    def test_能读回第一版保存的提醒(self):
+        at = self.app.clock.now() + 3600
+        saved = {"title": "演出", "at": at, "url": "https://example.com/1", "kind": "other"}
+        rail = {"title": "车票", "at": at, "url": "https://kyfw.12306.cn/x", "kind": "rail"}
+        old = {"reminders": [saved, rail, {"title": "没有链接", "at": at, "url": "", "kind": "other"}, {"title": "坏的"}]}
+        (self.data / "config.json").write_text(json.dumps(old), encoding="utf-8")
+        reminders = self.new_app().state()["reminders"]
+        self.assertEqual(
+            [(reminder["kind"], reminder["links"]) for reminder in reminders],
+            [("show", ["https://example.com/1"]), ("rail", ["https://kyfw.12306.cn/x"]), ("show", [])],
+        )
 
     def test_从开始监控到打开官网(self):
         day = self.day(3)

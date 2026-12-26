@@ -1,6 +1,6 @@
 """手机推送：Bark（iPhone）、Server酱（微信）、企业微信/钉钉/飞书群机器人。
 
-推送内容只有车次、时间和余票，不含任何个人信息。
+推送内容只有票务信息和用户自己写的抢票方案，不含账号、证件等个人信息。
 """
 
 from __future__ import annotations
@@ -18,11 +18,18 @@ class PushFailed(Exception):
     """推送没发出去，内容直接给用户看。"""
 
 
-def push(channel: str, target: str, title: str, body: str, url: str = "") -> None:
-    """发一条推送；失败抛 PushFailed。"""
+def targets(text: str) -> list[str]:
+    """一个框里可以填多个地址，让几部手机同时收到；用空格、逗号或换行隔开。"""
+    return [target for target in re.split(r"[\s,，;；]+", text) if target]
+
+
+def push(channel: str, target: str, title: str, body: str, url: str = "", urgent: bool = False) -> None:
+    """发一条推送；失败抛 PushFailed。urgent 是几十秒内就要动手的事，手机会连续响铃。"""
     address, payload = {"bark": bark, "serverchan": serverchan, "robot": robot}[channel](
         target.strip(), title, body, url
     )
+    if urgent and channel == "bark":
+        payload["call"] = "1"  # 铃声循环约 30 秒
     request = urllib.request.Request(
         address,
         data=json.dumps(payload).encode(),

@@ -9,17 +9,17 @@ import threading
 import time
 import webbrowser
 from collections import deque
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import date, timedelta
 from pathlib import Path
-from urllib.parse import urlsplit
 
-from .clock import PRESALE_DAYS, Clock, at_beijing, beijing, day_label, sale_day, sale_opens
-from .monitor import MAX_DATES, MAX_PEOPLE, Monitor, parse_watch, valid_day, valid_time
-from .notify import CHANNELS, PushFailed, push
+from .clock import PRESALE_DAYS, Clock, beijing, day_label, sale_day, sale_opens, valid_day, valid_time
+from .monitor import MAX_DATES, MAX_PEOPLE, Monitor, parse_watch
+from .notify import CHANNELS, PushFailed, push, targets
 from .railway import KINDS, SEATS, Railway, Refused, Station, Unavailable
 from .railway import official_url, search_stations
-from .reminders import ADVICE, STAGES, Reminder, Reminders
+from .reminders import Reminder, Reminders
+from .sales import CHECKLIST, PLACES, PLATFORMS, message, parse_event, read_link
 
 DEFAULT_TRIP = {
     "from": None,
@@ -95,8 +95,8 @@ class App:
         self.reminders = Reminders(self.clock, self._on_reminder)
         for saved in config.get("reminders", []):
             try:
-                self.reminders.add(Reminder(**saved))
-            except (TypeError, ValueError):
+                self.reminders.add(restore(saved))
+            except (KeyError, TypeError, ValueError):
                 pass  # 已经过期
 
     def start(self) -> None:
@@ -130,19 +130,24 @@ class App:
         row = next((row for row in self._plan() if row["date"] == day), None)
         if not row or not row["opens_at"]:
             raise ValueError("请先选好车站和日期，并填上起售时刻")
-        self._remind(Reminder(row["title"], row["opens_at"], row["url"], "rail"))
+        self.reminders.add(Reminder(row["title"], row["opens_at"], "rail", [row["url"]], "铁路12306 App"))
+        self._save()
+        self.refresh()
 
-    def remind_other(self, title: str, when: str, url: str) -> None:
-        """给演出、比赛等其他开售设提醒；when 形如 2027-01-08T12:00，按北京时间。"""
-        title = title.strip()
-        day, _, moment = when.partition("T")
-        if not title:
-            raise ValueError("请填写名称")
-        if not valid_day(day) or not valid_time(moment):
-            raise ValueError("请填写开售时间")
-        if url and (urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).netloc):
-            raise ValueError("链接要以 https:// 开头")
-        self._remind(Reminder(title, at_beijing(day, moment), url, "other"))
+    def remind_event(self, event: dict) -> None:
+        """给演出、景点设开售提醒。event["replaces"] 是正在修改的那条提醒的 id。"""
+        reminder = parse_event(event, self.clock.now())
+        old = self.reminders.get(event.get("replaces") or reminder.id)
+        self.reminders.add(replace(reminder, ready=old.ready) if old else reminder)
+        if old and old.id != reminder.id:
+            self.reminders.remove(old.id)
+        self._save()
+        self.refresh()
+
+    def set_ready(self, reminder_id: str, item: str, done: bool) -> None:
+        self.reminders.set_ready(reminder_id, item, done)
+        self._save()
+        self.refresh()
 
     def forget(self, reminder_id: str) -> None:
         self.reminders.remove(reminder_id)
@@ -158,13 +163,16 @@ class App:
             self._save()
         self.refresh()
 
-    def test_push(self, channel: str, target: str) -> None:
-        if channel not in CHANNELS or not target.strip():
+    def test_push(self, channel: str, text: str) -> None:
+        phones = targets(text)
+        if channel not in CHANNELS or not phones:
             raise ValueError("请先填写推送地址")
-        try:
-            push(channel, target, "测试推送", "能看到这条，说明手机推送已经设置好了。")
-        except PushFailed as error:
-            raise ValueError(str(error)) from error
+        for number, target in enumerate(phones, 1):
+            try:
+                push(channel, target, "测试推送", "能看到这条，说明手机推送已经设置好了。")
+            except PushFailed as error:
+                which = f"第 {number} 个：" if len(phones) > 1 else ""
+                raise ValueError(f"{which}{error}") from error
 
     def load_stations(self) -> None:
         """优先用一周内的本地缓存；过期就重新下载，下载失败则继续用旧的。"""
@@ -200,7 +208,10 @@ class App:
                 "trip": self._trip,
                 "settings": self._settings,
                 "plan": self._plan(),
-                "reminders": self.reminders.list(),
+                "reminders": [
+                    {**reminder, "sites": [read_link(link) for link in reminder["links"]]}
+                    for reminder in self.reminders.list()
+                ],
                 "monitor": {
                     **self.monitor.snapshot(),
                     "outdated": self._watching not in (None, self._trip),
@@ -212,6 +223,9 @@ class App:
                     "max_dates": MAX_DATES,
                     "max_people": MAX_PEOPLE,
                     "presale_days": PRESALE_DAYS,
+                    "platforms": list(PLATFORMS),
+                    "places": PLACES,
+                    "checklist": CHECKLIST,
                 },
             }
 
@@ -235,23 +249,25 @@ class App:
         }
         with self._lock:
             self._log.appendleft(entry)
-            targets = {channel: self._settings[channel] for channel in CHANNELS}
+            phones = [(channel, target) for channel in CHANNELS for target in targets(self._settings[channel])]
         self.bus.send("notice", entry)
         self.refresh()
         if kind == "hit":
             self._show(url)
         if kind == "warning":
             self._save()  # 记下被拒绝的时刻，重启程序也不能马上再查
-        for channel, target in targets.items():
-            if target:
-                threading.Thread(
-                    target=self._push, args=(channel, target, title, body, url), daemon=True
-                ).start()
-        print(f"\n[{beijing(entry['at']):%H:%M:%S}] {title}\n{body}", flush=True)
+        urgent = kind == "hit" or extra.get("lead") == 60
+        # 推送只能附一个可点的链接，同时在卖的其他平台写进正文。
+        text = "\n".join([body, *(f"{link['site']}：{link['url']}" for link in extra.get("links", [])[1:])])
+        for channel, target in phones:
+            threading.Thread(
+                target=self._push, args=(channel, target, title, text, url, urgent), daemon=True
+            ).start()
+        print(f"\n[{beijing(entry['at']):%H:%M:%S}] {title}\n{text}", flush=True)
 
-    def _push(self, channel: str, target: str, title: str, body: str, url: str) -> None:
+    def _push(self, channel: str, target: str, title: str, body: str, url: str, urgent: bool) -> None:
         try:
-            push(channel, target, title, body, url)
+            push(channel, target, title, body, url, urgent)
         except PushFailed as error:
             with self._lock:
                 self._log.appendleft(
@@ -270,22 +286,20 @@ class App:
         threading.Thread(target=self._open_page, args=(url,), daemon=True).start()
 
     def _on_reminder(self, reminder: Reminder, lead: int) -> None:
+        title, body = message(reminder, lead, self.clock.now())
         self.notice(
             "reminder",
-            f"{STAGES[lead]}：{reminder.title}",
-            ADVICE[reminder.kind][lead],
-            reminder.url,
+            title,
+            body,
+            reminder.links[0] if reminder.links else "",
+            links=[read_link(link) for link in reminder.links],
             lead=lead,
             opens_at=reminder.at,
         )
-        if lead == 60:
-            self._show(reminder.url)
+        if lead in (60, 0):  # 到点再看一次，防备电脑刚从休眠醒来；已经打开的不会重复打开
+            for link in reminder.links:
+                self._show(link)
         self._save()
-
-    def _remind(self, reminder: Reminder) -> None:
-        self.reminders.add(reminder)
-        self._save()
-        self.refresh()
 
     def _plan(self) -> list[dict]:
         """每个乘车日期的起售安排。"""
@@ -302,7 +316,7 @@ class App:
             opens_at = sale_opens(day, sale_time) if sale_time else None
             title = f"{origin.name} → {dest.name} {day_label(day)} 车票"
             url = official_url(origin, dest, day)
-            reminder_id = Reminder(title, opens_at or 0, url, "rail").id
+            reminder_id = Reminder(title, opens_at or 0, "rail").id
             rows.append(
                 {
                     "date": day,
@@ -347,6 +361,14 @@ class App:
                     "refused_at": self.monitor.refused_at,
                 },
             )
+
+
+def restore(saved: dict) -> Reminder:
+    """读回保存过的提醒。第一版只存一个 url，演出的种类叫 other。"""
+    if "url" in saved:
+        url = saved.pop("url")
+        saved.update(links=[url] if url else [], kind="rail" if saved["kind"] == "rail" else "show")
+    return Reminder(**saved)
 
 
 def read_json(path: Path):

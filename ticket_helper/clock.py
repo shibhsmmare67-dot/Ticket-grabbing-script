@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import socket
 import struct
 import time
@@ -27,6 +28,17 @@ def day_label(day: str) -> str:
     """'2027-02-05' → '2月5日 周五'"""
     d = date.fromisoformat(day)
     return f"{d.month}月{d.day}日 周{'一二三四五六日'[d.weekday()]}"
+
+
+def valid_day(text: object) -> bool:
+    try:
+        return date.fromisoformat(str(text)).isoformat() == text
+    except ValueError:
+        return False
+
+
+def valid_time(text: object) -> bool:
+    return bool(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(text)))
 
 
 def sale_day(travel_day: str) -> str:

@@ -12,7 +12,7 @@
   <header class="top">
     <div>
       <h1>购票助手</h1>
-      <p>查余票、算起售、到点提醒。不登录账号，也不代下单。</p>
+      <p>算准开售、到点提醒、查火车余票。不登录账号，也不代下单。</p>
     </div>
     <div class="clock">
       <time id="clock">--:--:--</time>
@@ -26,12 +26,17 @@
       <strong id="alert-title"></strong>
       <p id="alert-body"></p>
     </div>
-    <a id="alert-link" class="button primary" target="_blank" rel="noopener noreferrer">打开官方页面</a>
+    <div id="alert-links" class="buttons"></div>
     <button type="button" id="alert-close">知道了</button>
   </section>
 
+  <nav class="modes" aria-label="抢什么">
+    <button type="button" data-tab="rail" aria-pressed="true">火车票</button>
+    <button type="button" data-tab="sale" aria-pressed="false">演出·景点</button>
+  </nav>
+
   <main>
-    <form id="trip" class="ticket" autocomplete="off" novalidate>
+    <form id="trip" class="ticket" data-mode="rail" autocomplete="off" novalidate>
       <div class="route">
         <div class="station" id="from-box">
           <label for="from">出发站</label>
@@ -94,8 +99,74 @@
       </div>
     </form>
 
+    <form id="sale" class="ticket stub" data-mode="sale" autocomplete="off" novalidate hidden>
+      <div class="chips" id="sale-kind" role="radiogroup" aria-label="抢哪一类">
+        <label><input type="radio" name="kind" value="show" checked>演出赛事</label>
+        <label><input type="radio" name="kind" value="place">景点展馆</label>
+      </div>
+
+      <div class="fields" data-kind="show">
+        <div>
+          <label>粘贴 App 里的分享内容<textarea id="share" rows="2" placeholder="在演出页点“分享”，复制后整段粘贴到这里，会自动认出名称和平台"></textarea></label>
+          <p id="share-note" class="hint" role="status"></p>
+        </div>
+        <label class="headline">名称<input type="text" id="show-title" maxlength="60" placeholder="某某演唱会 上海站"></label>
+        <fieldset>
+          <legend>在哪抢<small>同一场常有几个平台一起卖</small></legend>
+          <div class="chips" id="platforms"></div>
+          <input type="text" id="other-platform" maxlength="20" placeholder="其他平台，没有就不填" aria-label="其他平台">
+          <ul id="links"></ul>
+        </fieldset>
+        <label>开售时间（北京时间）<input type="datetime-local" id="show-when"></label>
+      </div>
+
+      <div class="fields" data-kind="place" hidden>
+        <div>
+          <label class="headline">去哪<input type="text" id="place" maxlength="40" placeholder="选一个，或自己填"></label>
+          <div class="chips" id="places"></div>
+        </div>
+        <label>参观日期<input type="date" id="visit"></label>
+        <div class="pair">
+          <label>提前几天放票<input type="number" id="ahead" min="0" max="90" inputmode="numeric"></label>
+          <label>几点放票<input type="time" id="release"></label>
+        </div>
+        <label>在哪约<input type="text" id="place-where" maxlength="40" placeholder="如：微信小程序“某某博物馆”"></label>
+        <p id="place-note" class="hint" role="status"></p>
+      </div>
+
+      <label>抢票方案<textarea id="sale-plan" rows="2" maxlength="200" placeholder="先抢哪个，没有就换哪个。开售前会提醒你照着来"></textarea></label>
+
+      <div class="tear">
+        <p id="sale-error" class="error" role="alert" hidden></p>
+        <p id="sale-note" class="hint" role="status"></p>
+        <div class="actions">
+          <button type="submit" id="sale-submit" class="primary">到点提醒我</button>
+          <button type="button" id="sale-cancel" hidden>不改了</button>
+        </div>
+      </div>
+    </form>
+
     <div class="results">
-      <section class="panel">
+      <section class="panel" data-mode="sale" hidden>
+        <h2>开抢计划</h2>
+        <ol id="sales"></ol>
+        <p id="sales-empty" class="empty">设好提醒后，这里会倒计时，并列出开售前要准备好的事。</p>
+      </section>
+
+      <section class="panel" data-mode="sale" hidden>
+        <h2>演出没抢到，还有机会</h2>
+        <dl class="chances">
+          <dt>捡漏</dt>
+          <dd>下单后超时没付款的订单会自动取消（大麦一般是 15 分钟），票可能重新放出来。那时会再提醒你一次。</dd>
+          <dt>缺货登记</dt>
+          <dd>票档变灰后点进去登记。有票时平台按登记先后通知，记得打开 App 的通知权限。</dd>
+          <dt>官方候补</dt>
+          <dd>大麦的部分演出支持：先付款排队，有票时平台按付款先后补给你，没补上全额退款。这才是正规的“代抢”，会收服务费，以页面为准。</dd>
+        </dl>
+        <p class="hint">别找人代抢，也别用抢票外挂：要交出账号和证件，订单还可能被平台取消。</p>
+      </section>
+
+      <section class="panel" data-mode="rail">
         <h2>起售倒计时</h2>
         <div class="sale-time">
           <label for="sale-time">出发站的起售时刻</label>
@@ -107,7 +178,7 @@
         <p id="plan-empty" class="empty">选好车站和日期，这里会算出哪天几点起售。</p>
       </section>
 
-      <section class="board">
+      <section class="board" data-mode="rail">
         <header>
           <h2>余票</h2>
           <p id="phase"></p>
@@ -124,7 +195,7 @@
 
       <details class="panel" id="push">
         <summary><h2>手机推送</h2><span id="push-note"></span></summary>
-        <p class="hint">填一个就够。电脑这边有动静时，手机会同时收到。</p>
+        <p class="hint">填一个就够。想叫上同伴一起抢，就在同一格里填几个人的，用空格隔开，大家会同时收到。</p>
         <div class="push-row">
           <label>Bark（iPhone）<input type="text" id="bark" placeholder="https://api.day.app/你的key" spellcheck="false"></label>
           <button type="button" data-test="bark">发测试</button>
@@ -138,21 +209,9 @@
           <button type="button" data-test="robot">发测试</button>
         </div>
         <p id="push-result" class="hint" role="status"></p>
-        <label class="check"><input type="checkbox" id="auto-open">有票或开售前 1 分钟，在电脑上自动打开官方页面</label>
+        <label class="check"><input type="checkbox" id="auto-open">有余票或开售前 1 分钟，在电脑上自动打开官方页面</label>
       </details>
 
-      <details class="panel" id="other">
-        <summary><h2>演出、比赛等其他开售</h2></summary>
-        <p class="hint">只负责准点提醒和打开页面，下单由你本人完成。</p>
-        <form id="other-form" class="other-form" autocomplete="off" novalidate>
-          <label>名称<input type="text" id="other-title" placeholder="例如：某某演唱会 上海站"></label>
-          <label>开售时间（北京时间）<input type="datetime-local" id="other-when"></label>
-          <label>购票页面链接<input type="url" id="other-url" placeholder="https://"></label>
-          <button type="submit">到点提醒我</button>
-        </form>
-        <p id="other-error" class="error" role="alert" hidden></p>
-        <ol id="others"></ol>
-      </details>
     </div>
   </main>
 </body>

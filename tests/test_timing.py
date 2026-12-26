@@ -110,26 +110,43 @@ class 提醒(unittest.TestCase):
         return [lead for _, lead in self.reminders._take_due()]
 
     def test_三个阶段依次触发且不重复(self):
-        self.reminders.add(Reminder("车票", 11_000, "", "rail"))
+        self.reminders.add(Reminder("车票", 11_000, "rail"))
         self.assertEqual([self.due_at(t) for t in (10_399, 10_400, 10_401, 10_940, 11_000, 11_001)],
                          [[], [600], [], [60], [0], []])
         self.assertEqual(self.reminders.list(), [])
 
     def test_休眠错过几个阶段只补最近一个(self):
-        self.reminders.add(Reminder("车票", 11_000, "", "rail"))
+        self.reminders.add(Reminder("车票", 11_000, "rail"))
         self.assertEqual(self.due_at(11_030), [0])
 
     def test_临近开售才设提醒_跳过已过的阶段(self):
-        self.reminders.add(Reminder("车票", 10_030, "", "rail"))
+        self.reminders.add(Reminder("车票", 10_030, "rail"))
         self.assertEqual([self.due_at(t) for t in (10_001, 10_030)], [[], [0]])
+
+    def test_演出开售后还会提醒捡漏(self):
+        self.reminders.add(Reminder("演出", 100_000, "show"))
+        self.assertEqual([self.due_at(t) for t in (13_600, 99_400, 99_940, 100_000, 100_899, 100_900)],
+                         [[86400], [600], [60], [0], [], [-900]])
+        self.assertEqual(self.reminders.list(), [])
+
+    def test_勾选准备清单不影响还没触发的阶段(self):
+        self.reminders.add(Reminder("演出", 11_000, "show"))
+        self.assertEqual(self.due_at(10_400), [600])
+        reminder, = self.reminders.list()
+        for item, done in [("login", True), ("pay", True), ("login", False), ("pay", True)]:
+            self.reminders.set_ready(reminder["id"], item, done)
+        self.assertEqual(self.reminders.get(reminder["id"]).ready, ["pay"])
+        self.assertEqual([self.due_at(t) for t in (10_401, 10_940)], [[], [60]])
+        with self.assertRaisesRegex(ValueError, "不在了"):
+            self.reminders.set_ready("没有这条", "pay", True)
 
     def test_过去的时间不能设(self):
         with self.assertRaisesRegex(ValueError, "过去"):
-            self.reminders.add(Reminder("车票", 9_999, "", "rail"))
+            self.reminders.add(Reminder("车票", 9_999, "rail"))
 
     def test_同一提醒不会重复(self):
         for _ in range(2):
-            self.reminders.add(Reminder("车票", 11_000, "", "rail"))
+            self.reminders.add(Reminder("车票", 11_000, "rail"))
         reminder, = self.reminders.list()
         self.reminders.remove(reminder["id"])
         self.assertEqual(self.reminders.list(), [])
@@ -140,7 +157,7 @@ class 提醒(unittest.TestCase):
         reminders = Reminders(Clock(), lambda *_: (moments.append(time.time()), fired.set()))
         reminders.start()
         at = time.time() + 0.4
-        reminders.add(Reminder("车票", at, "", "rail"))
+        reminders.add(Reminder("车票", at, "rail"))
         self.assertTrue(fired.wait(3))
         self.assertGreaterEqual(moments[0], at)
         self.assertLess(moments[0] - at, 0.1)
