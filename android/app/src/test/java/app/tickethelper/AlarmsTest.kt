@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.content.getSystemService
 import androidx.test.core.app.ApplicationProvider
@@ -146,7 +147,8 @@ class AlarmsTest {
         assertEquals(OPENS - DAY - 90 * SECOND, nextAlarm)
     }
 
-    @Test fun 通知上的按钮() {
+    @Test fun 黑着屏时_通知会打开倒数页面_并带上按钮() {
+        shadowOf(app.getSystemService<PowerManager>()).turnScreenOn(false)
         Alarms.add(app, show)
         goTo(OPENS - 10 * MINUTE)
         val notification = notices.allNotifications.single()

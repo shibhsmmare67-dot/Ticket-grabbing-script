@@ -70,21 +70,15 @@ object Notices {
             .addTargets(context, plan.targets, resume = lead <= MINUTE)
         // 开售那一刻用户正要点购买，不能弹出来挡着；长音和震动已经提醒了
         if (lead == 0L && CountdownService.running) notification.setSilent(true)
-        else if (channel == ALARM) notification.setFullScreenIntent(openCountdown(context, plan), true)
+        else if (channel == ALARM) notification.wakeScreen(context, plan)
         manager(context).notify(plan.id, 0, notification.build())
     }
 
     /** 最后 1 分钟倒数时一直显示的通知。 */
     fun countdown(context: Context, plan: Plan?): Notification {
         if (plan == null) return builder(context, MONITOR, "倒数结束", "").build()
-        val notification = builder(context, ALARM, "马上${plan.kind.opening}：${plan.title}", message(plan, MINUTE, plan.at).body)
-        // 黑着屏或锁着屏，就亮屏打开倒数页面；不然用户多半已经在购票 App 里，不去挡着
-        val inUse = context.getSystemService(PowerManager::class.java).isInteractive &&
-            !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
-        if (!inUse) {
-            notification.setFullScreenIntent(openCountdown(context, plan), true)
-        }
-        return notification
+        return builder(context, ALARM, "马上${plan.kind.opening}：${plan.title}", message(plan, MINUTE, plan.at).body)
+            .wakeScreen(context, plan)
             .setContentIntent(openCountdown(context, plan))
             .setCategory(Notification.CATEGORY_ALARM)
             .setOngoing(true)
@@ -144,6 +138,13 @@ object Notices {
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+
+    /** 黑着屏或锁着屏，就亮屏打开倒数页面。正在用手机时不这样做，不然横幅会一直挡着购票 App。 */
+    private fun NotificationCompat.Builder.wakeScreen(context: Context, plan: Plan) = apply {
+        val inUse = context.getSystemService(PowerManager::class.java).isInteractive &&
+            !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        if (!inUse) setFullScreenIntent(openCountdown(context, plan), true)
+    }
 
     /** 通知上最多放 3 个按钮。 */
     private fun NotificationCompat.Builder.addTargets(context: Context, targets: List<Target>, resume: Boolean) = apply {

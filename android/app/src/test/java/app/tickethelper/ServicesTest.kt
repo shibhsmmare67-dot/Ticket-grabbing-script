@@ -140,14 +140,17 @@ class ServicesTest {
         assertFalse(CountdownService.running)
     }
 
-    @Test fun 黑屏或锁屏时才亮屏打开倒数页面() {
+    @Test fun 黑屏或锁屏时才亮屏打开倒数页面_正在用手机时不挡着() {
         val show = Plan(Kind.SHOW, "测试演唱会", NOW + 50 * SECOND)
         val screen = shadowOf(app.getSystemService<PowerManager>())
         val lock = shadowOf(app.getSystemService<KeyguardManager>())
         for ((on, locked, opens) in listOf(Triple(true, false, false), Triple(false, false, true), Triple(true, true, true), Triple(false, true, true))) {
             screen.turnScreenOn(on)
             lock.setKeyguardLocked(locked)
-            assertEquals("亮屏 $on，锁屏 $locked", opens, Notices.countdown(app, show).fullScreenIntent != null)
+            Notices.remind(app, show, 10 * MINUTE)
+            for (notification in listOf(Notices.countdown(app, show), notices.getNotification(show.id, 0))) {
+                assertEquals("亮屏 $on，锁屏 $locked：${notification.text()}", opens, notification.fullScreenIntent != null)
+            }
         }
     }
 
