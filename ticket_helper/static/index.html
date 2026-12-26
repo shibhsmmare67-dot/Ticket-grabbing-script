@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>购票助手</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='7' width='28' height='18' rx='3' fill='%23c3dcea'/%3E%3Cpath d='M7 16h16m-5-4 5 4-5 4' fill='none' stroke='%230b5da5' stroke-width='2.5'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>购票助手</h1>
+      <p>查余票、算起售、到点提醒。不登录账号，也不代下单。</p>
+    </div>
+    <div class="clock">
+      <time id="clock">--:--:--</time>
+      <span id="clock-note">正在校时</span>
+      <button type="button" id="sound" class="quiet" hidden>开启声音</button>
+    </div>
+  </header>
+
+  <section id="alert" class="alert" role="alert" hidden>
+    <div>
+      <strong id="alert-title"></strong>
+      <p id="alert-body"></p>
+    </div>
+    <a id="alert-link" class="button primary" target="_blank" rel="noopener noreferrer">打开官方页面</a>
+    <button type="button" id="alert-close">知道了</button>
+  </section>
+
+  <main>
+    <form id="trip" class="ticket" autocomplete="off" novalidate>
+      <div class="route">
+        <div class="station" id="from-box">
+          <label for="from">出发站</label>
+          <input id="from" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="from-list" placeholder="输入站名">
+          <span class="pinyin"></span>
+          <ul id="from-list" role="listbox" hidden></ul>
+        </div>
+        <button type="button" id="swap" aria-label="交换出发站和到达站">
+          <svg viewBox="0 0 48 24" width="48" height="24" aria-hidden="true"><path d="M2 8h40l-6-6M46 16H6l6 6"/></svg>
+        </button>
+        <div class="station" id="to-box">
+          <label for="to">到达站</label>
+          <input id="to" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="to-list" placeholder="输入站名">
+          <span class="pinyin"></span>
+          <ul id="to-list" role="listbox" hidden></ul>
+        </div>
+      </div>
+      <p id="station-error" class="error" hidden><span></span> <button type="button">重试</button></p>
+
+      <fieldset>
+        <legend>乘车日期<small>可以多选，选得越多机会越大</small></legend>
+        <div class="days" id="weekdays" aria-hidden="true"></div>
+        <div class="days" id="days"></div>
+        <p class="key"><span class="sample"></span>在售<span class="sample later"></span>还没起售</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>席别</legend>
+        <div class="chips" id="seats"></div>
+      </fieldset>
+
+      <fieldset id="kinds-set">
+        <legend>车型<small>不选就是都可以</small></legend>
+        <div class="chips" id="kinds"></div>
+      </fieldset>
+
+      <fieldset id="hours-set" class="pair">
+        <label>最早出发<input type="time" id="earliest"></label>
+        <label>最晚出发<input type="time" id="latest"></label>
+      </fieldset>
+
+      <label>只看指定车次<input type="text" id="codes" placeholder="可以不填；填了就只看这些，如 G101 G103"></label>
+
+      <div class="pair">
+        <label>乘车人数<select id="people"></select></label>
+        <label>查询间隔<select id="interval">
+          <option value="60">1 分钟</option>
+          <option value="120">2 分钟</option>
+          <option value="300">5 分钟</option>
+          <option value="600">10 分钟</option>
+        </select></label>
+      </div>
+
+      <label class="check"><input type="checkbox" id="same-city">同城的其他车站也可以</label>
+
+      <p id="form-error" class="error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="submit" id="start" class="primary">开始监控余票</button>
+        <button type="button" id="stop" hidden>停止</button>
+      </div>
+    </form>
+
+    <div class="results">
+      <section class="panel">
+        <h2>起售倒计时</h2>
+        <div class="sale-time">
+          <label for="sale-time">出发站的起售时刻</label>
+          <input type="time" id="sale-time">
+          <a href="https://www.12306.cn/index/view/infos/sale_time.html" target="_blank" rel="noopener noreferrer">去 12306 查</a>
+          <span id="sale-hints" class="hints"></span>
+        </div>
+        <ol id="plan"></ol>
+        <p id="plan-empty" class="empty">选好车站和日期，这里会算出哪天几点起售。</p>
+      </section>
+
+      <section class="board">
+        <header>
+          <h2>余票</h2>
+          <p id="phase"></p>
+        </header>
+        <div id="tabs" class="tabs" role="tablist" hidden></div>
+        <div id="board"></div>
+      </section>
+
+      <section class="panel">
+        <h2>动态</h2>
+        <ol id="log"></ol>
+        <p id="log-empty" class="empty">有票、到点提醒和异常都会记在这里。</p>
+      </section>
+
+      <details class="panel" id="push">
+        <summary><h2>手机推送</h2><span id="push-note"></span></summary>
+        <p class="hint">填一个就够。电脑这边有动静时，手机会同时收到。</p>
+        <div class="push-row">
+          <label>Bark（iPhone）<input type="text" id="bark" placeholder="https://api.day.app/你的key" spellcheck="false"></label>
+          <button type="button" data-test="bark">发测试</button>
+        </div>
+        <div class="push-row">
+          <label>Server酱（微信）<input type="text" id="serverchan" placeholder="SendKey" spellcheck="false"></label>
+          <button type="button" data-test="serverchan">发测试</button>
+        </div>
+        <div class="push-row">
+          <label>群机器人（企业微信、钉钉、飞书）<input type="text" id="robot" placeholder="Webhook 地址" spellcheck="false"></label>
+          <button type="button" data-test="robot">发测试</button>
+        </div>
+        <p id="push-result" class="hint" role="status"></p>
+        <label class="check"><input type="checkbox" id="auto-open">有票或开售前 1 分钟，在电脑上自动打开官方页面</label>
+      </details>
+
+      <details class="panel" id="other">
+        <summary><h2>演出、比赛等其他开售</h2></summary>
+        <p class="hint">只负责准点提醒和打开页面，下单由你本人完成。</p>
+        <form id="other-form" class="other-form" autocomplete="off" novalidate>
+          <label>名称<input type="text" id="other-title" placeholder="例如：某某演唱会 上海站"></label>
+          <label>开售时间（北京时间）<input type="datetime-local" id="other-when"></label>
+          <label>购票页面链接<input type="url" id="other-url" placeholder="https://"></label>
+          <button type="submit">到点提醒我</button>
+        </form>
+        <p id="other-error" class="error" role="alert" hidden></p>
+        <ol id="others"></ol>
+      </details>
+    </div>
+  </main>
+</body>
+</html>
