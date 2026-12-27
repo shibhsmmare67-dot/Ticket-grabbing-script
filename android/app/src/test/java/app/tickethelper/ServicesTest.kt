@@ -1,16 +1,14 @@
 package app.tickethelper
 
 import android.app.AlarmManager
-import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
-import android.os.PowerManager
-import android.os.SystemClock
 import androidx.core.content.getSystemService
 import androidx.test.core.app.ApplicationProvider
 import app.tickethelper.core.BEIJING_STATION
+import app.tickethelper.core.DAY
 import app.tickethelper.core.HOUR
 import app.tickethelper.core.Kind
 import app.tickethelper.core.MINUTE
@@ -24,7 +22,6 @@ import app.tickethelper.core.Trip
 import app.tickethelper.core.at
 import app.tickethelper.core.day
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -37,7 +34,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowAlarmManager
 import org.robolectric.shadows.ShadowLooper
 
 private val NOW = at("2027-01-08 12:00")
@@ -51,14 +47,7 @@ class ServicesTest {
     private val alarms = shadowOf(app.getSystemService<AlarmManager>())
     private val upcoming = Trip(BEIJING_STATION, SHANGHAI, setOf(day("2027-01-25"))) // 1月11日起售
 
-    private fun Notification?.text(key: String = Notification.EXTRA_TITLE) = this?.extras?.getCharSequence(key)?.toString()
-
-    @Before fun setUp() {
-        ShadowAlarmManager.setAutoSchedule(false)
-        SystemClock.setCurrentTimeMillis(NOW)
-        TrueClock.ask = { 0 }
-        runBlocking { TrueClock.calibrate(maxAge = 0) }
-    }
+    @Before fun setUp() = setClock(NOW)
 
     private inline fun <reified T : Service> service(): ServiceController<T> = Robolectric.buildService(T::class.java).create()
 
@@ -80,7 +69,9 @@ class ServicesTest {
         assertEquals(Phase.WAITING, app.monitor.state.value.phase)
         assertEquals("还没起售，1月11日 周一 05:00 再查", notices.getNotification(Notices.MONITOR_ID).text(Notification.EXTRA_TEXT))
         assertEquals(at("2027-01-11 05:00"), alarms.scheduledAlarms.single().triggerAtMs)
+        Notices.ticket(app, Notice(NoticeKind.HIT, "28日有票", "G101", day("2027-01-28")))
         service.command(MonitorService.STOP)
+        assertEquals("停了就不作数了", emptyList<Notification>(), app.notices("HIT2027-01-28"))
         assertEquals(Phase.IDLE, app.monitor.state.value.phase)
         assertFalse(Store.data.value.monitoring)
         assertEquals(emptyList<Any>(), alarms.scheduledAlarms)
@@ -112,6 +103,23 @@ class ServicesTest {
         assertEquals(setOf("28日有票", "29日有票"), notices.allNotifications.map { it.text() }.toSet())
     }
 
+    /** 安卓只为新出现的通知亮屏，更新旧的不算。编号变了才是新的。 */
+    @Test fun 上一条还没划掉_新的也能亮屏() {
+        val show = Plan(Kind.SHOW, "测试演唱会", NOW + 10 * MINUTE)
+        val day = day("2027-01-28")
+        var ids = emptySet<Pair<String?, Int>>()
+        for (lead in listOf(DAY, 10 * MINUTE, 0L)) {
+            Notices.remind(app, show, lead)
+            Notices.ticket(app, Notice(NoticeKind.HIT, "28日有票", "G101", day), urgent = true)
+            val now = app.getSystemService<NotificationManager>()!!.activeNotifications.map { it.tag to it.id }.toSet()
+            assertEquals("各留一条，都是新的", 2, (now - ids).size)
+            assertEquals(2, now.size)
+            ids = now
+        }
+        Notices.cancel(app, show)
+        assertEquals(emptyList<Notification>(), app.notices(show.id))
+    }
+
     @Test fun 监控到一半重启手机_接着监控() {
         for ((monitoring, service) in listOf(false to null, true to MonitorService::class.java.name)) {
             Store.update { Data(trip = upcoming, monitoring = monitoring) }
@@ -133,7 +141,7 @@ class ServicesTest {
         assertEquals(listOf("打开大麦"), counting.actions.map { "${it.title}" })
         assertTrue(CountdownService.running)
         ShadowLooper.idleMainLooper(50, TimeUnit.SECONDS)
-        val opened = notices.getNotification("show", 0)
+        val opened = app.notices("show").single()
         assertEquals("开售了：测试演唱会", opened.text())
         assertNull("用户正要点购买，不能弹出来挡着", opened.fullScreenIntent)
         service.destroy()
@@ -142,13 +150,10 @@ class ServicesTest {
 
     @Test fun 黑屏或锁屏时才亮屏打开倒数页面_正在用手机时不挡着() {
         val show = Plan(Kind.SHOW, "测试演唱会", NOW + 50 * SECOND)
-        val screen = shadowOf(app.getSystemService<PowerManager>())
-        val lock = shadowOf(app.getSystemService<KeyguardManager>())
         for ((on, locked, opens) in listOf(Triple(true, false, false), Triple(false, false, true), Triple(true, true, true), Triple(false, true, true))) {
-            screen.turnScreenOn(on)
-            lock.setKeyguardLocked(locked)
+            app.screen(on, locked)
             Notices.remind(app, show, 10 * MINUTE)
-            for (notification in listOf(Notices.countdown(app, show), notices.getNotification(show.id, 0))) {
+            for (notification in listOf(Notices.countdown(app, show), app.notices(show.id).single())) {
                 assertEquals("亮屏 $on，锁屏 $locked：${notification.text()}", opens, notification.fullScreenIntent != null)
             }
         }

@@ -1,6 +1,9 @@
 /** “余票”页：填行程，看余票，开始和停止监控。 */
 package app.tickethelper.ui
 
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,10 +68,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.tickethelper.R
 import app.tickethelper.TrueClock
 import app.tickethelper.app
+import app.tickethelper.appSettings
+import app.tickethelper.canJumpFromBackground
 import app.tickethelper.core.Board
 import app.tickethelper.core.Kind
 import app.tickethelper.core.MAX_DATES
@@ -88,20 +96,22 @@ import app.tickethelper.core.beijing
 import app.tickethelper.core.clock
 import app.tickethelper.core.festival
 import app.tickethelper.core.label
+import app.tickethelper.core.railway
 import app.tickethelper.core.saleDay
 import app.tickethelper.core.searchStations
 import app.tickethelper.core.summary
 import app.tickethelper.core.tickets
 import app.tickethelper.open
+import app.tickethelper.openSafely
 import java.time.LocalDate
 import java.time.LocalTime
 import kotlinx.coroutines.launch
 
-/** [watching] 是正在监控的行程，[trip] 是表单里正在改的。 */
+/** [watching] 是正在监控的行程，[trip] 是表单里正在改的。[jump] 是查到票要不要直接打开铁路12306。 */
 @Composable
 fun TrainsPage(
-    state: MonitorState, watching: Trip, trip: Trip, padding: PaddingValues,
-    onChange: (Trip) -> Unit, onStart: (Trip) -> Unit, onStop: () -> Unit, onRemind: (LocalDate) -> Unit,
+    state: MonitorState, watching: Trip, trip: Trip, jump: Boolean, padding: PaddingValues,
+    onChange: (Trip) -> Unit, onStart: (Trip) -> Unit, onStop: () -> Unit, onRemind: (LocalDate) -> Unit, onJump: (Boolean) -> Unit,
 ) {
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
@@ -113,11 +123,45 @@ fun TrainsPage(
     Column(Modifier.verticalScroll(scroll).padding(padding), Arrangement.spacedBy(16.dp)) {
         if (state.phase != Phase.IDLE) BoardPanel(state, watching)
         TripTicket(trip, state.active, state.active && trip != watching, onChange, start, onStop, onRemind)
+        JumpPanel(jump, onJump)
         Panel("这样更容易买到") {
             Hint("没票时先去铁路12306 App 提交候补，那是主力：退票优先分给候补的人，提交越早、选的车次和日期越多越好。")
             Hint("监控是补充，能看到候补分完之后还剩的票。查询很克制，每分钟最多一次；12306 一拒绝就停，保护你的网络和账号。")
         }
     }
+}
+
+@Composable
+private fun JumpPanel(jump: Boolean, onChange: (Boolean) -> Unit) = Panel("查到票以后") {
+    val context = LocalContext.current
+    var allowed by remember { mutableStateOf(context.canJumpFromBackground) }
+    LifecycleResumeEffect(Unit) { // 可能刚从系统设置里改完回来
+        allowed = context.canJumpFromBackground
+        onPauseOrDispose { }
+    }
+    Row(
+        Modifier.fillMaxWidth().toggleable(jump, role = Role.Switch, onValueChange = onChange),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+    ) {
+        Text("直接打开${RAILWAY.name}", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+        Switch(jump, null)
+    }
+    if (!jump) return@Panel Hint("只响铃、弹通知，点通知才进。")
+    Hint("· 锁着屏：自己亮屏，解锁就进；没设锁屏密码的不用解锁。")
+    if (allowed) {
+        Hint("· 正在用别的 App：直接跳过去。跳一次以后，10 分钟内再有票只响铃，免得打断你付款。")
+    } else {
+        Hint("· 正在用别的 App：弹横幅，一直等到你点，点了就进。想不点就跳，要点“去允许”，在列表里打开“购票助手”。这个权限有的手机叫“悬浮窗”，这里只用来跳转，不会在别的 App 上显示东西。")
+        Link("去允许 ›") {
+            val settings = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:${context.packageName}".toUri())
+            context.openSafely(settings, "请在系统设置里搜“显示在其他应用上层”或“悬浮窗”")
+        }
+        if (Build.VERSION.SDK_INT >= 35) {
+            Hint("提示“受限设置”、打不开的话，到应用信息页点右上角“⋮”，选“允许受限设置”，再回来重新打开。")
+            Link("应用信息 ›") { context.openSafely(appSettings(context), "请在系统设置里找到“购票助手”") }
+        }
+    }
+    Hint("先在${RAILWAY.name} 里登录好，查一次同样的路线和日期。跳过去一般还停在那一页，刷新一下就能选车次。")
 }
 
 /* ---- 行程表单 ---- */
@@ -331,13 +375,14 @@ private fun BoardPanel(state: MonitorState, trip: Trip) = Surface(
             for (item in state.boards) DayTab(item, item == board) { chosen = item.day }
         }
         if (board != null) Trains(board, trip)
-        if (state.boards.any { it.open > 0 }) {
-            Button({ context.open(RAILWAY) }, Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(Led.green, Led.back)) { Text("打开${RAILWAY.name}") }
+        val open = board?.takeIf { it.open > 0 } ?: state.boards.find { it.open > 0 }
+        if (open != null) {
+            val buy = { context.open(railway(trip, open.day), resume = true) }
+            Button(buy, Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(Led.green, Led.back)) { Text(RAILWAY.label) }
         }
     }
 }
 
-private val Board.open get() = rows.count { it.buyable.isNotEmpty() }
 
 @Composable
 private fun DayTab(board: Board, chosen: Boolean, onClick: () -> Unit) = Surface(
@@ -366,7 +411,7 @@ private fun ColumnScope.Trains(board: Board, trip: Trip) {
 }
 
 @Composable
-private fun TrainItem(row: TrainRow, trip: Trip) = Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+fun TrainItem(row: TrainRow, trip: Trip) = Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
     val train = row.train
     val moment = DIGITS.copy(fontSize = capped(18.sp, 24.dp), lineHeight = 1.3.em)
     Row(verticalAlignment = Alignment.CenterVertically) {

@@ -105,7 +105,7 @@ private fun PlanTicket(plan: Plan, open: Boolean, onEdit: () -> Unit) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             plan.targets.forEachIndexed { index, target ->
                 val enter = { context.open(target) }
-                if (index == 0) Button(enter) { Text("打开${target.name}") } else OutlinedButton(enter) { Text("打开${target.name}") }
+                if (index == 0) Button(enter) { Text(target.label) } else OutlinedButton(enter) { Text(target.label) }
             }
         }
         if (plan.targets.isEmpty() || plan.kind == Kind.PLACE) Hint("去${plan.where}约票")

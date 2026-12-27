@@ -81,8 +81,64 @@ class SalesTest {
         )
         assertEquals("大麦、猫眼", plan.where)
         assertEquals("官方购票页面", Plan(Kind.SHOW, "演出", opens).where)
-        assertEquals("微信", Plan(Kind.PLACE, "故宫", opens, entrance = PLACES[0].entrance).targets.single().name)
+    }
+
+    @Test fun 景点在微信里约_打开时复制好要搜的名字() {
+        fun search(entrance: String) = Plan(Kind.PLACE, "某某博物馆 1月18日", opens, entrance = entrance).targets.single().run {
+            assertEquals("微信" to WECHAT, name to appId)
+            search
+        }
+        assertEquals(
+            listOf("故宫博物院", "国家博物馆", "天安门广场预约参观", "陕西历史博物馆", "三星堆博物馆", "南京博物院"),
+            PLACES.map { search(it.entrance) },
+        )
+        for ((entrance, name) in mapOf(
+            "微信搜索“天坛”小程序" to "天坛", "微信公众号：苏州博物馆" to "苏州博物馆", "微信" to "某某博物馆", "微信小程序" to "某某博物馆",
+        )) assertEquals(entrance, name, search(entrance))
         assertEquals(emptyList<Target>(), Plan(Kind.PLACE, "公园", opens, entrance = "官网").targets)
+    }
+
+    @Test fun 认得小程序的链接_别的微信链接不要() {
+        for (link in listOf("https://wxaurl.cn/aBc123", "https://wxmpurl.cn/aBc123", "weixin://dl/business/?t=aBc123", "weixin://dl/business/?appid=wx1&path=a")) {
+            assertEquals("微信小程序", siteName(link))
+            assertEquals(listOf(link), readShare("【某某博物馆】点击 $link 预约", now).links)
+        }
+        for (link in listOf("https://wxaurl.cn.evil.com/a", "https://evil.com/wxaurl.cn", "https://evilwxaurl.cn/a")) assertFalse(link, isMiniProgram(link))
+        assertEquals(emptyList<String>(), readShare("weixin://dl/scan weixin://dl/business/x", now).links)
+    }
+
+    @Test fun 点通知直接去的地方() {
+        val mini = "https://wxaurl.cn/aBc123"
+        val museum = "https://ticket.example.com/book"
+        val place = Plan(Kind.PLACE, "故宫博物院", opens, entrance = PLACES[0].entrance)
+        assertEquals("微信", place.direct?.name)
+        val linked = place.copy(links = listOf(mini, museum, DAMAI))
+        assertEquals(Target("微信小程序", null, mini), linked.direct)
+        assertEquals(
+            listOf("微信小程序" to null, "ticket.example.com" to null, "大麦" to "cn.damai", "微信" to WECHAT),
+            linked.targets.map { it.name to it.appId },
+        )
+        assertEquals(
+            "复制了名字要让人知道",
+            listOf("打开微信小程序", "打开ticket.example.com", "打开大麦", "复制名字并打开微信"), linked.targets.map { it.label },
+        )
+        assertEquals("有链接也要写明去哪约", "微信小程序“故宫博物院”", linked.where)
+        assertEquals("演出在两个平台抢，不知道去哪个", null, plan.direct)
+        assertEquals(Target("大麦", "cn.damai", DAMAI), plan.copy(platforms = listOf("大麦")).direct)
+        assertEquals(RAILWAY, Plan(Kind.RAIL, "车票", opens).direct)
+        assertEquals(null, Plan(Kind.PLACE, "公园", opens).direct)
+    }
+
+    @Test fun 去买某一天的火车票_官网链接填好了路线和日期() {
+        val trip = Trip(BEIJING_STATION, SHANGHAI)
+        val target = railway(trip, day("2027-02-05"))
+        assertEquals("铁路12306" to "com.MobileTicket", target.name to target.appId)
+        assertEquals(
+            "https://kyfw.12306.cn/otn/leftTicket/init?linktypeid=dc&fs=%E5%8C%97%E4%BA%AC,BJP&ts=%E4%B8%8A%E6%B5%B7,SHH&date=2027-02-05&flag=N,N,Y",
+            target.link,
+        )
+        assertEquals(RAILWAY, railway(trip, null))
+        assertEquals(RAILWAY, railway(Trip(), day("2027-02-05")))
     }
 
     @Test fun 每个阶段都有文案() {

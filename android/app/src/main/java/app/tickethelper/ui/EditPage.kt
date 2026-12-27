@@ -42,9 +42,10 @@ import app.tickethelper.core.Kind
 import app.tickethelper.core.PLACES
 import app.tickethelper.core.PLATFORMS
 import app.tickethelper.core.beijing
-import app.tickethelper.core.hostOf
+import app.tickethelper.core.isMiniProgram
 import app.tickethelper.core.label
 import app.tickethelper.core.platformOf
+import app.tickethelper.core.siteName
 import app.tickethelper.openLink
 import java.time.LocalDate
 
@@ -103,13 +104,10 @@ fun EditPage(draft: Draft, original: Draft, onChange: (Draft) -> Unit, onSave: (
 private fun ColumnScope.ShowFields(draft: Draft, change: (Draft) -> Unit) {
     val context = LocalContext.current
     if (draft.id == null) Column {
-        OutlinedButton({
+        PasteButton("粘贴分享内容") {
             val text = context.clipboard()
             if (text.isBlank()) Toast.makeText(context, "剪贴板是空的，先去演出页点“分享”再复制", Toast.LENGTH_LONG).show()
             else change(draft.paste(text, TrueClock.now()))
-        }) {
-            Glyph(R.drawable.ic_paste, null, Modifier.padding(end = 6.dp))
-            Text("粘贴分享内容")
         }
         Hint("在演出页点“分享”，复制后回来点这里，会自动认出名称和平台。同一场在几个平台卖，可以接着粘贴。")
     }
@@ -124,20 +122,27 @@ private fun ColumnScope.ShowFields(draft: Draft, change: (Draft) -> Unit) {
 }
 
 @Composable
+private fun PasteButton(label: String, onClick: () -> Unit) = OutlinedButton(onClick) {
+    Glyph(R.drawable.ic_paste, null, Modifier.padding(end = 6.dp))
+    Text(label)
+}
+
+@Composable
 private fun LinkRow(link: String, onRemove: () -> Unit) = Column {
     val context = LocalContext.current
-    val platform = platformOf(link)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(platform?.name ?: hostOf(link), fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(siteName(link), fontWeight = FontWeight.SemiBold, maxLines = 1)
         Hint("的链接", Modifier.weight(1f))
         TextButton({ context.openLink(link) }) { Text("打开看看") }
         IconButton(onRemove) { Glyph(R.drawable.ic_close, "去掉这个链接") }
     }
-    if (platform == null) Hint("看不出是哪个购票平台。先打开确认是官方页面，再登录和付款。", warn = true)
+    if (isMiniProgram(link)) Hint("先打开确认是官方的小程序。这种链接最长 30 天有效，过期了要换新的。", warn = true)
+    else if (platformOf(link) == null) Hint("看不出是哪个购票平台。先打开确认是官方页面，再登录和付款。", warn = true)
 }
 
 @Composable
 private fun ColumnScope.PlaceFields(draft: Draft, change: (Draft) -> Unit) {
+    val context = LocalContext.current
     if (draft.id == null) Section("去哪") {
         Chips(PLACES, { it.name == draft.name }, { it.name }) { change(draft.copy(name = it.name, entrance = it.entrance).reckon()) }
     }
@@ -146,6 +151,16 @@ private fun ColumnScope.PlaceFields(draft: Draft, change: (Draft) -> Unit) {
     WhenFields(draft, change)
     if (PLACES.any { it.name == draft.name }) Hint("按平时的规则推算，核对于 2026 年 12 月。节假日可能提前集中放票，以官方公告为准，可以自己改。")
     Field("在哪约", draft.entrance, { change(draft.copy(entrance = it)) }, "如：微信小程序“某某博物馆”", limit = 40)
+    if ("微信" in draft.entrance) Hint("到点点一下就打开微信，名字已经复制好，粘贴搜索就行。微信不让直接跳进别人的小程序。")
+    Section("官方预约链接（可以不填）") {
+        for (link in draft.links) LinkRow(link) { change(draft.copy(links = draft.links - link)) }
+        PasteButton("粘贴链接") {
+            val pasted = draft.pasteLinks(context.clipboard(), TrueClock.now())
+            if (pasted.links == draft.links) Toast.makeText(context, "剪贴板里没有新的链接", Toast.LENGTH_LONG).show()
+            else change(pasted)
+        }
+        Hint("官方网页，或者官方短信里的小程序链接。填了就能一步直达。")
+    }
 }
 
 @Composable

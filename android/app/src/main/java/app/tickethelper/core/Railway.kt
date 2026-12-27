@@ -119,6 +119,12 @@ fun enough(value: String?, people: Int) = value == "有" || (value?.toIntOrNull(
 /** 车次 → [TRAIN_KINDS] 的键。C 字头城际和 G 字头高铁算一类，纯数字等归“其他”。 */
 fun kindOf(code: String) = code.take(1).replace("C", "G").takeIf { it in TRAIN_KINDS } ?: "O"
 
+/** 官网查询页的直达链接，出发地、目的地和日期已填好。 */
+fun officialUrl(from: Station, to: Station, day: LocalDate): String {
+    fun text(station: Station) = "${URLEncoder.encode(station.name, "UTF-8")},${station.code}"
+    return "https://kyfw.12306.cn/otn/leftTicket/init?linktypeid=dc&fs=${text(from)}&ts=${text(to)}&date=$day&flag=N,N,Y"
+}
+
 fun interface TrainSource {
     fun trains(from: Station, to: Station, day: LocalDate): List<Train>
 }

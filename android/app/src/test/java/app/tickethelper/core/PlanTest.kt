@@ -64,6 +64,14 @@ class PlanTest {
         }
     }
 
+    @Test fun 开售前后十分钟不能把人带走_火车票不算() {
+        val plans = listOf(Plan(Kind.SHOW, "演出", opens), Plan(Kind.RAIL, "车票", opens + HOUR))
+        for ((moment, busy) in listOf(-11 * MINUTE to false, -9 * MINUTE to true, 0L to true, 9 * MINUTE to true, 11 * MINUTE to false, HOUR to false)) {
+            assertEquals("开售后 ${moment / MINUTE} 分钟", busy, rushing(plans, opens + moment))
+        }
+        assertFalse(rushing(emptyList(), opens))
+    }
+
     @Test fun 下一次提醒的时刻() {
         assertNull(nextMoment(emptyList()))
         val soon = Plan(Kind.RAIL, "车票", opens)

@@ -107,6 +107,16 @@ class MainActivity : ComponentActivity() {
         draft = draft?.paste(text, TrueClock.now())
     }
 
+    override fun onStart() {
+        super.onStart()
+        app.visible = true
+    }
+
+    override fun onStop() {
+        app.visible = false
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         checks = checks(this)
@@ -164,7 +174,7 @@ class MainActivity : ComponentActivity() {
                 when (tab) {
                     PLANS -> PlansPage(plans, padding, banner(data.late, plans.isNotEmpty()), { edit(Draft(it)) }) { edit(Draft(it)) }
                     TRAINS -> TrainsPage(
-                        monitor, data.trip, trip, padding, { trip = it },
+                        monitor, data.trip, trip, data.jump, padding, { trip = it },
                         onStart = { ready ->
                             Store.update { it.copy(trip = ready) }
                             startInBackground(MonitorService::class.java)
@@ -175,6 +185,7 @@ class MainActivity : ComponentActivity() {
                             val route = listOfNotNull(trip.from, trip.to).takeIf { it.size == 2 }?.joinToString(" → ") { it.name }
                             edit(Draft(Kind.RAIL, route.orEmpty(), day = day).reckon())
                         },
+                        onJump = { on -> Store.update { it.copy(jump = on) } },
                     )
                     else -> SettingsPage(checks, data.plans.find { it.id == TEST_ID }, padding)
                 }

@@ -115,11 +115,12 @@ class MonitorTest {
 
     @Test fun 同一张票只通知一次_消失后再出现会再通知() {
         run("2026-12-26 10:00", SOLD_OUT, AVAILABLE, AVAILABLE, SOLD_OUT, AVAILABLE)
-        assertEquals(listOf(NoticeKind.TIP, NoticeKind.HIT, NoticeKind.HIT), notices.map { it.kind })
+        assertEquals(listOf(NoticeKind.TIP, NoticeKind.HIT, NoticeKind.GONE, NoticeKind.HIT), notices.map { it.kind })
         assertTrue("候补" in notices[0].body)
         assertEquals("有票：12月30日 周三 G101", notices[1].title)
         assertEquals(DAY1, notices[1].day)
         assertEquals("G101 北京南 06:20 → 上海虹桥 11:58  二等座 有", notices[1].body)
+        assertEquals("票没了：12月30日 周三 G101" to DAY1, notices[2].title to notices[2].day)
     }
 
     @Test fun 被拒绝后立刻停止并通知_半小时内不能再开始() {
@@ -185,6 +186,16 @@ class MonitorTest {
     @Test fun 日期过了就结束() {
         run("2026-12-26 23:59", SOLD_OUT, length = 10 * MINUTE, trip = trip.copy(dates = setOf(day("2026-12-26"))))
         assertEquals(Phase.STOPPED, monitor.state.value.phase)
+    }
+
+    @Test fun 刚查到的票才算有票() {
+        fun board(day: String, checkedAt: Long, open: Boolean) =
+            Board(day(day), checkedAt, listOf(Row(train("二等座" to "有"), true, if (open) listOf("二等座") else emptyList())))
+        val state = MonitorState(boards = listOf(board("2026-12-30", 0, true), board("2026-12-31", MINUTE, false), board("2027-01-01", 5 * MINUTE, true)))
+        fun days(now: Long) = state.found(now).map { it.day }
+        assertEquals(listOf(day("2026-12-30"), day("2027-01-01")), days(5 * MINUTE))
+        assertEquals(listOf(day("2027-01-01")), days(FRESH))
+        assertEquals(emptyList<LocalDate>(), days(5 * MINUTE + FRESH))
     }
 
     @Test fun 一句话说清情况() {

@@ -39,11 +39,18 @@ class StoreTest {
             BEIJING_STATION, SHANGHAI, setOf(day("2027-01-20"), day("2027-02-05")), setOf("硬卧", "二等座"), setOf("G"), "G101",
             LocalTime.of(8, 0), LocalTime.of(20, 30), people = 3, sameCity = false, saleTime = LocalTime.of(14, 30), interval = 5 * MINUTE,
         )
-        for (data in listOf(Data(listOf(show, place), trip, monitoring = true, late = true, queriedAt = 1, refusedAt = 2), Data())) {
+        for (data in listOf(Data(listOf(show, place), trip, monitoring = true, late = true, jump = false, queriedAt = 1, refusedAt = 2), Data())) {
             Store.update { data }
             Store.load(context)
             assertEquals(data, Store.data.value)
         }
+    }
+
+    @Test fun 旧版存的内容里没有的开关_用默认的() {
+        Store.update { Data(listOf(show), jump = false) }
+        file.writeText(JSONObject(file.readText()).apply { remove("jump") }.toString())
+        Store.load(context)
+        assertEquals(Data(listOf(show), jump = true), Store.data.value)
     }
 
     @Test fun 有一条坏了_不连累其他的() {

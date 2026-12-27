@@ -2,6 +2,7 @@
 package app.tickethelper.core
 
 import java.util.UUID
+import kotlin.math.abs
 
 /** [leads] 是在哪几个阶段提醒：提前多久，负数是开售以后。提前 1 分钟那次会一直倒数到开售。 */
 enum class Kind(val label: String, val opening: String, val leads: List<Long>) {
@@ -51,6 +52,12 @@ fun takeDue(plans: List<Plan>, now: Long): Pair<List<Plan>, List<Due>> {
     }
     return rest.filter { it.pending.isNotEmpty() || now < it.at + KEEP } to due
 }
+
+/** 这么久之内用户多半正在抢票或付款，不能把人带去别的 App。 */
+const val BUSY = 10 * MINUTE
+
+/** 有演出或景点正要开售，或者刚开售。火车票本来就在铁路12306 里买，不算。 */
+fun rushing(plans: List<Plan>, now: Long) = plans.any { it.kind != Kind.RAIL && abs(it.at - now) < BUSY }
 
 /** 下一次该提醒的时刻。 */
 fun nextMoment(plans: List<Plan>): Long? = plans.flatMap { plan -> plan.pending.map { plan.at - it } }.minOrNull()

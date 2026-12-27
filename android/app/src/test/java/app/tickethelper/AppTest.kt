@@ -5,7 +5,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -31,7 +33,6 @@ import app.tickethelper.core.STATION_NAMES
 import app.tickethelper.core.at
 import app.tickethelper.core.day
 import java.io.File
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
@@ -40,7 +41,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowAlarmManager
 
 private val NOW = at("2027-01-08 12:00")
 private const val SHARED = "【某某演唱会 上海站】开售时间：1月10日 12:00 $DAMAI 点击链接打开"
@@ -53,12 +53,7 @@ class AppTest {
     private val app = ApplicationProvider.getApplicationContext<App>()
     private val nextAlarm get() = shadowOf(app.getSystemService<AlarmManager>()).scheduledAlarms.singleOrNull()?.triggerAtMs
 
-    @Before fun setUp() {
-        ShadowAlarmManager.setAutoSchedule(false)
-        SystemClock.setCurrentTimeMillis(NOW)
-        TrueClock.ask = { 0 }
-        runBlocking { TrueClock.calibrate(maxAge = 0) }
-    }
+    @Before fun setUp() = setClock(NOW)
 
     private fun launch(change: Intent.() -> Unit = {}) =
         ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java).apply(change))
@@ -152,6 +147,34 @@ class AppTest {
         assertEquals(BEIJING_STATION to SHANGHAI, trip.from to trip.to)
         assertEquals(setOf(day("2027-01-09"), day("2027-01-15")), trip.dates)
         assertEquals(MonitorService::class.java.name, shadowOf(app).nextStartedService.component?.className)
+    }
+
+    @Test fun 查到票要不要直接跳_可以关掉_权限可以去开() {
+        launch()
+        tap("余票")
+        scrollAndTap("去允许 ›")
+        assertEquals(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, shadowOf(app).nextStartedActivity.action)
+        rule.onNodeWithText("直接打开铁路12306").performScrollTo().assertIsOn().performClick().assertIsOff()
+        assertEquals(false, Store.data.value.jump)
+        rule.onNodeWithText("只响铃、弹通知，点通知才进。").assertExists()
+        rule.onNodeWithText("去允许 ›").assertDoesNotExist()
+    }
+
+    @Test fun 景点贴上官方链接_就能一步直达() {
+        launch()
+        tap("景点展馆")
+        scrollAndTap("故宫博物院")
+        scrollAndTap("粘贴链接")
+        app.getSystemService<ClipboardManager>()!!.setPrimaryClip(ClipData.newPlainText("", "【故宫】点击 https://wxaurl.cn/abc 预约"))
+        scrollAndTap("粘贴链接")
+        rule.onNodeWithText("先打开确认是官方的小程序", substring = true).performScrollTo().assertIsDisplayed()
+        scrollAndTap("参观日期")
+        rule.onNodeWithText("2027年1月18日", substring = true).performClick()
+        tap("确定")
+        scrollAndTap("到点提醒我")
+        assertEquals(listOf("https://wxaurl.cn/abc"), Store.data.value.plans.single().links)
+        tap("打开微信小程序")
+        assertEquals("https://wxaurl.cn/abc", shadowOf(app).nextStartedActivity.dataString)
     }
 
     @Test fun 没起售的日期可以直接设提醒() {

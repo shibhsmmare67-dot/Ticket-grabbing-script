@@ -4,6 +4,9 @@ import java.io.Serializable
 import java.time.LocalDate
 import java.time.LocalTime
 
+/** 剪贴板里可能是一整篇文章，只看开头这么多字。 */
+private const val MAX_SHARE = 2000
+
 /** 正在填的提醒。可以整个存进系统的状态里：切出去复制链接时，App 就算被系统回收，填的内容也还在。 */
 data class Draft(
     val kind: Kind = Kind.SHOW,
@@ -28,9 +31,9 @@ data class Draft(
 
     /** 把分享文字里认出来的内容填进去。名称不覆盖，因为用户可能已经改过。 */
     fun paste(text: String, now: Long): Draft {
-        val shared = readShare(text.take(2000), now) // 剪贴板里可能是一整篇文章
+        val shared = readShare(text.take(MAX_SHARE), now)
         val opens = shared.at?.let(::beijing)
-        val links = (links + shared.links).distinct().take(MAX_LINKS)
+        val links = pasteLinks(text, now).links
         return copy(
             kind = Kind.SHOW,
             name = name.ifBlank { shared.title },
@@ -40,6 +43,10 @@ data class Draft(
             time = opens?.toLocalTime() ?: time,
         )
     }
+
+    /** 只要里面的链接。 */
+    fun pasteLinks(text: String, now: Long) =
+        copy(links = (links + readShare(text.take(MAX_SHARE), now).links).distinct().take(MAX_LINKS))
 
     /** 选了参观或乘车日期、换了景点以后，推算哪天开售。 */
     fun reckon(): Draft {

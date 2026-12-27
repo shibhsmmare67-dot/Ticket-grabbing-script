@@ -47,6 +47,7 @@ val CHECKLIST = mapOf(
     ),
     Kind.PLACE to mapOf(
         "login" to "关注或打开官方入口，登录好",
+        "icon" to "是微信小程序的话，在它右上角的“···”里点“添加到桌面”，到时一点就进",
         "people" to "加好每位参观人的姓名和证件",
         "backup" to "想好备选的日期和时段",
     ),
@@ -92,19 +93,48 @@ fun platformOf(url: String): Platform? {
     return (PLATFORMS + RAILWAY_APP).find { host == it.domain || host.endsWith(".${it.domain}") }
 }
 
-/** 一个可以打开的地方。[appId] 和 [link] 至少有一个。 */
-data class Target(val name: String, val appId: String?, val link: String?)
+/**
+ * 小程序的主人在微信后台生成的链接，短信和官网里会用，点了直接进小程序，最长 30 天有效。
+ * 没有它就进不去：微信只让用认证过的开放平台账号登记的 App 直接打开别人的小程序，个人办不了认证。
+ */
+fun isMiniProgram(link: String) =
+    link.startsWith("weixin://dl/business/?") || hostOf(link) in setOf("wxaurl.cn", "wxmpurl.cn")
+
+/** 给用户看的网站名：认识的平台显示名字，不认识的显示域名。 */
+fun siteName(link: String): String = platformOf(link)?.name ?: if (isMiniProgram(link)) "微信小程序" else hostOf(link)
+
+/** 一个可以打开的地方。[appId] 和 [link] 至少有一个。[search] 是进去以后要搜的名字，打开时顺便复制好。 */
+data class Target(val name: String, val appId: String?, val link: String?, val search: String? = null) {
+    /** 按钮上的字。 */
+    val label: String get() = if (search == null) "打开$name" else "复制名字并打开$name"
+}
+
+private fun targetOf(link: String) = Target(siteName(link), platformOf(link)?.appId, link)
 
 val RAILWAY = Target("铁路12306", RAILWAY_APP.appId, "https://www.12306.cn/")
+
+/** 去铁路12306 买 [day] 的票。没装 App 时打开官网，路线和日期都填好了。 */
+fun railway(trip: Trip, day: LocalDate?): Target =
+    if (trip.from == null || trip.to == null || day == null) RAILWAY else RAILWAY.copy(link = officialUrl(trip.from, trip.to, day))
 
 val Plan.targets: List<Target>
     get() = when (kind) {
         Kind.RAIL -> listOf(RAILWAY)
-        Kind.PLACE -> if ("微信" in entrance) listOf(Target("微信", WECHAT, null)) else emptyList()
+        Kind.PLACE -> links.map(::targetOf) +
+            if ("微信" in entrance) listOf(Target("微信", WECHAT, null, nameInWechat)) else emptyList()
         Kind.SHOW -> PLATFORMS.filter { it.name in platforms }.map { platform ->
             Target(platform.name, platform.appId, links.find { platformOf(it) == platform })
-        } + links.filter { platformOf(it) !in PLATFORMS }.map { Target(hostOf(it), null, it) }
+        } + links.filter { platformOf(it) !in PLATFORMS }.map(::targetOf)
     }
+
+/** 点通知直接去的地方。演出在几个平台抢时，不知道用户要去哪个，返回 null。 */
+val Plan.direct: Target? get() = targets.firstOrNull()?.takeIf { targets.size == 1 || kind == Kind.PLACE }
+
+/** 在微信里搜什么：微信小程序“故宫博物院” → 故宫博物院。没写就搜景点的名字。 */
+private val Plan.nameInWechat: String
+    get() = Regex("“(.+?)”").find(entrance)?.groupValues?.get(1)
+        ?: entrance.replace(Regex("官方|微信|小程序|公众号|服务号|搜索|[\\s，。：:]"), "")
+            .ifEmpty { title.replace(Regex(" \\d+月\\d+日$"), "") }
 
 val Plan.where: String
     get() = entrance.ifEmpty { targets.joinToString("、") { it.name } }.ifEmpty { "官方购票页面" }
@@ -112,7 +142,7 @@ val Plan.where: String
 /** 从 App 复制来的分享文字里找到的东西。 */
 data class Shared(val title: String, val platforms: List<String>, val links: List<String>, val at: Long?)
 
-private val LINK = Regex("https?://[!-~]+") // 遇到空格或中文就停，分享文字常常紧跟在链接后面
+private val LINK = Regex("(?:https?://|weixin://dl/business/\\?)[!-~]+") // 遇到空格或中文就停，分享文字常常紧跟在链接后面
 private val BRACKETS = Regex("【(.+?)】|「(.+?)」")
 private val PLATFORM_TAG = Regex("[【「](?:${PLATFORMS.joinToString("|") { it.name }})[\\p{L}\\d]{0,3}[】」]")
 private val NOT_A_NAME = Regex("点击|复制|打开|^(?:平台|方案)：")
@@ -126,7 +156,7 @@ fun readShare(text: String, now: Long): Shared {
         title = names.filterNot { NOT_A_NAME in it }
             .map { it.trim(' ', '\t', '，', '。', '：', ':', '、') }.find { it.isNotEmpty() }.orEmpty().take(60),
         platforms = PLATFORMS.map { it.name }.filter { it in text },
-        links = links.filter { hostOf(it).isNotEmpty() }.distinct().take(MAX_LINKS).toList(),
+        links = links.filter { siteName(it).isNotEmpty() }.distinct().take(MAX_LINKS).toList(),
         at = readSaleTime(text, now),
     )
 }

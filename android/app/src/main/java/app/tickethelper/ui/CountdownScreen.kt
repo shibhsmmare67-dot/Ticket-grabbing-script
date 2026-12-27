@@ -68,7 +68,7 @@ fun CountdownScreen(plan: Plan, onOpen: (Target, resume: Boolean) -> Unit, onClo
             for (target in plan.targets) Button(
                 { onOpen(target, left <= MINUTE) }, Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(Led.green, Led.back),
-            ) { Text("打开${target.name}", Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.titleMedium) }
+            ) { Text(target.label, Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.titleMedium) }
         }
         TextButton(onClose, Modifier.padding(top = 8.dp)) { Text("关掉这个页面", color = Led.dim) }
     }

@@ -21,6 +21,14 @@ class DraftTest {
         assertEquals("重复粘贴不会多出链接", both, both.paste("https://show.maoyan.com/2", now))
     }
 
+    @Test fun 景点只贴官方链接_不改别的() {
+        val draft = Draft(Kind.PLACE, name = "故宫博物院", entrance = "微信小程序“故宫博物院”")
+        val linked = draft.pasteLinks("【故宫】开售时间：1月10日 12:00 https://wxaurl.cn/a 或 https://www.dpm.org.cn/", now)
+        assertEquals(draft.copy(links = listOf("https://wxaurl.cn/a", "https://www.dpm.org.cn/")), linked)
+        assertEquals("没有链接就不变", linked, linked.pasteLinks("只有文字", now))
+        assertEquals(MAX_LINKS, linked.pasteLinks((1..9).joinToString(" ") { "https://a.cn/$it" }, now).links.size)
+    }
+
     @Test fun 景点按规则推算放票时间() {
         val draft = Draft(Kind.PLACE, name = "故宫博物院", day = day("2027-01-18")).reckon()
         assertEquals(at("2027-01-11 20:00"), draft.at)

@@ -29,7 +29,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowAlarmManager
 import org.robolectric.shadows.ShadowLooper
 import org.robolectric.shadows.ShadowSystemClock
 
@@ -52,11 +51,7 @@ class AlarmsTest {
     private val shown get() = notices.allNotifications.map { "${it.extras.getCharSequence(Notification.EXTRA_TITLE)}" }
     private val starting get() = shadowOf(app).nextStartedService?.component?.shortClassName
 
-    @Before fun setUp() {
-        ShadowAlarmManager.setAutoSchedule(false)
-        SystemClock.setCurrentTimeMillis(OPENS - 2 * DAY)
-        calibrate(0)
-    }
+    @Before fun setUp() = setClock(OPENS - 2 * DAY)
 
     /** 不联网，假装手机慢了 [lag]。模拟环境里，开机计时和手机时间是同一个数。 */
     private fun calibrate(lag: Long) {

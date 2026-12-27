@@ -3,7 +3,7 @@
     <style name="Theme.App" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/background</item>
     </style>
-    <style name="Theme.App.Countdown" parent="@android:style/Theme.Material.NoActionBar">
+    <style name="Theme.App.Board" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/board</item>
     </style>
 </resources>

@@ -24,6 +24,10 @@ import kotlinx.coroutines.withContext
 const val MIN_INTERVAL = MINUTE
 const val MAX_BACKOFF = 15 * MINUTE
 const val COOLDOWN = 30 * MINUTE
+
+/** 这么久以前查到的票，多半已经没了。 */
+const val FRESH = 10 * MINUTE
+
 const val MAX_DATES = 5
 const val MAX_PEOPLE = 5
 
@@ -76,7 +80,10 @@ fun buyable(train: Train, trip: Trip): List<String> =
 
 data class Row(val train: Train, val fits: Boolean, val buyable: List<String>)
 
-data class Board(val day: LocalDate, val checkedAt: Long, val rows: List<Row>)
+data class Board(val day: LocalDate, val checkedAt: Long, val rows: List<Row>) {
+    /** 有几趟能买。 */
+    val open get() = rows.count { it.buyable.isNotEmpty() }
+}
 
 enum class Phase { IDLE, RUNNING, WAITING, RESTING, RETRYING, STOPPED }
 
@@ -89,12 +96,15 @@ data class MonitorState(
     val active get() = phase != Phase.IDLE && phase != Phase.STOPPED
 }
 
+/** 刚查到有票的日期。 */
+fun MonitorState.found(now: Long): List<Board> = boards.filter { it.open > 0 && now - it.checkedAt < FRESH }
+
 /** 一句话说清监控的情况：有 2 趟能买，10:05 再查。[live] 的会一直刷新，就写成“35 秒后再查”。 */
 fun MonitorState.summary(now: Long, live: Boolean = false): String {
-    val found = boards.sumOf { board -> board.rows.count { it.buyable.isNotEmpty() } }
+    val open = boards.sumOf { it.open }
     return listOfNotNull(
         message.ifEmpty { null },
-        "有 $found 趟能买".takeIf { active && found > 0 }, // 停下以后，手里的结果很快就过时了
+        "有 $open 趟能买".takeIf { active && open > 0 }, // 停下以后，手里的结果很快就过时了
         nextAt?.let { next ->
             val seconds = (next - now + SECOND - 1) / SECOND
             if (live && seconds < 100) "${seconds.coerceAtLeast(0)} 秒后再查" else "${momentLabel(next, now)} 再查"
@@ -102,9 +112,10 @@ fun MonitorState.summary(now: Long, live: Boolean = false): String {
     ).joinToString("，")
 }
 
-enum class NoticeKind { HIT, TIP, WARNING }
+/** 有票、票又没了、建议候补、出了问题。 */
+enum class NoticeKind { HIT, GONE, TIP, WARNING }
 
-/** 有票提醒带着乘车日期 [day]，几天同时有票时各发一条。 */
+/** 前两种带着乘车日期 [day]，几天同时有票时各发一条。 */
 data class Notice(val kind: NoticeKind, val title: String, val body: String, val day: LocalDate? = null)
 
 /** 重启 App 也要记得的两个时刻。 */
@@ -203,7 +214,7 @@ class Monitor(
     private fun set(phase: Phase, message: String, nextAt: Long? = null) =
         _state.update { it.copy(phase = phase, message = message, nextAt = nextAt) }
 
-    /** 查一个日期，更新看板；有新出现的票就通知。返回是否全部无票、但可以候补。 */
+    /** 查一个日期，更新看板；有新出现的票，或者刚才的票全没了，就通知。返回是否全部无票、但可以候补。 */
     private suspend fun check(trip: Trip, day: LocalDate, known: MutableMap<LocalDate, Set<Pair<String, String>>>): Boolean {
         val (checkedAt, trains) = trains(trip, day)
         val rows = trains.map { Row(it, fits(it, trip), buyable(it, trip)) }
@@ -212,17 +223,19 @@ class Monitor(
         }
         val wanted = rows.filter { it.fits }
         val current = wanted.flatMap { row -> row.buyable.map { row.train.code to it } }.toSet()
-        val fresh = current - known[day].orEmpty()
+        val before = known[day].orEmpty()
+        val fresh = current - before
         known[day] = current
         if (fresh.isNotEmpty()) {
             val news = wanted.filter { row -> row.buyable.any { row.train.code to it in fresh } }
-            val more = if (news.size > 3) " 等 ${news.size} 趟" else ""
-            val title = "有票：${day.label()} ${news.take(3).joinToString("、") { it.train.code }}$more"
             val lines = news.take(8).map { (train, _, seats) ->
                 "${train.code} ${train.fromName} ${train.depart} → ${train.toName} ${train.arrive}  " +
                     seats.joinToString("、") { "$it ${tickets(train.seats.getValue(it))}" }
             }
-            notify(Notice(NoticeKind.HIT, title, lines.joinToString("\n"), day))
+            notify(Notice(NoticeKind.HIT, "有票：${day.label()} ${several(news.map { it.train.code })}", lines.joinToString("\n"), day))
+        } else if (current.isEmpty() && before.isNotEmpty()) {
+            val codes = before.map { (code) -> code }.distinct()
+            notify(Notice(NoticeKind.GONE, "票没了：${day.label()} ${several(codes)}", "还在继续查，再有票会马上提醒。", day))
         }
         return current.isEmpty() && wanted.any { it.train.waitlist }
     }
@@ -238,6 +251,9 @@ class Monitor(
         return (now() to trains).also { recent[key] = it }
     }
 }
+
+/** 车次多的时候只写前三趟。 */
+private fun several(codes: List<String>) = codes.take(3).joinToString("、") + if (codes.size > 3) " 等 ${codes.size} 趟" else ""
 
 /** "5" → "5 张"，"有" 保持不变 */
 fun tickets(value: String) = if (value.toIntOrNull() != null) "$value 张" else value

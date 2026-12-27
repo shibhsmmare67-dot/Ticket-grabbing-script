@@ -52,6 +52,7 @@ class MonitorService : Service() {
             intent?.action == STOP -> {
                 job?.cancel()
                 app.monitor.reset()
+                Notices.clearHits(this)
                 finish()
                 return START_NOT_STICKY
             }
@@ -73,6 +74,7 @@ class MonitorService : Service() {
             return finish()
         }
         awake.acquire()
+        Notices.clearHits(this)
         Store.update { it.copy(monitoring = true) }
         job?.cancel()
         job = scope.launch {

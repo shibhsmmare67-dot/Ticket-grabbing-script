@@ -25,6 +25,7 @@ data class Data(
     val trip: Trip = Trip(),
     val monitoring: Boolean = false, // 打开 App 时还是 true，说明上次的监控是被系统关掉的
     val late: Boolean = false, // 有提醒没能按时响，还没告诉用户
+    val jump: Boolean = true, // 查到票就直接打开铁路12306
     val queriedAt: Long = 0,
     val refusedAt: Long = 0,
 )
@@ -73,12 +74,12 @@ fun <T> readOrNull(read: () -> T): T? = try {
 
 private fun Data.toJson() = JSONObject()
     .put("plans", JSONArray(plans.map { it.toJson() })).put("trip", trip.toJson())
-    .put("monitoring", monitoring).put("late", late).put("queriedAt", queriedAt).put("refusedAt", refusedAt)
+    .put("monitoring", monitoring).put("late", late).put("jump", jump).put("queriedAt", queriedAt).put("refusedAt", refusedAt)
 
 private fun JSONObject.toData() = Data(
     plans = optJSONArray("plans").objects().mapNotNull { readOrNull(it::toPlan) },
     trip = optJSONObject("trip")?.let { readOrNull(it::toTrip) } ?: Trip(),
-    monitoring = optBoolean("monitoring"), late = optBoolean("late"),
+    monitoring = optBoolean("monitoring"), late = optBoolean("late"), jump = optBoolean("jump", true),
     queriedAt = optLong("queriedAt"), refusedAt = optLong("refusedAt"),
 )
 

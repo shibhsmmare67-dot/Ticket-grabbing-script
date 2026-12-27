@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -153,7 +154,8 @@ fun Hint(text: String, modifier: Modifier = Modifier, warn: Boolean = false, ali
 /** 文字按钮，和正文左边对齐。 */
 @Composable
 fun Link(text: String, enabled: Boolean = true, color: Color = MaterialTheme.colorScheme.primary, onClick: () -> Unit) = TextButton(
-    onClick, enabled = enabled, colors = ButtonDefaults.textButtonColors(contentColor = color), contentPadding = PaddingValues(vertical = 8.dp),
+    onClick, Modifier.defaultMinSize(minWidth = 1.dp), // 不然字少时会居中，看着没对齐
+    enabled = enabled, colors = ButtonDefaults.textButtonColors(contentColor = color), contentPadding = PaddingValues(vertical = 8.dp),
 ) { Text(text) }
 
 /** 窄格子里的字：跟着系统字号变大，但最大到 [limit]，免得放不下。 */
